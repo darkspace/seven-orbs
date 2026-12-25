@@ -1,0 +1,81 @@
+# Mansion Breaker
+
+Walk through a mansion with a cannon on your shoulder and knock it down to find the seven orbs hidden inside.
+C++20 and OpenGL 4.6, with its own destruction physics. No game engine.
+
+## Run
+
+    make run
+
+Needs clang 19 or newer, an OpenGL 4.6 driver and SDL2.
+GCC 15 works too: `make clean && make CXX=g++`.
+
+**Linux** (Mint, Ubuntu): `sudo apt install make clang libsdl2-dev`
+
+**Windows**: install [MSYS2](https://www.msys2.org), open its **MSYS2 CLANG64** terminal (not the others) and run:
+
+    pacman -S --needed git make mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-sdl2-compat
+
+Then go to this folder in that terminal (`C:\games` is `/c/games` there) and use `make run`.
+To build from PowerShell or a script instead, in this folder:
+
+    $env:MSYSTEM="CLANG64"; $env:CHERE_INVOKING="1"; C:\msys64\usr\bin\bash.exe -lc "make run"
+
+`mansion.exe` needs DLLs from `C:\msys64\clang64\bin`, so double-clicking it only works if that folder is on
+your PATH or the DLLs are copied next to it (`ldd mansion.exe` lists them).
+The build is tuned to the computer it is made on. To share it: `make clean && make ARCH=x86-64-v3`.
+
+Options: `--windowed`, `--size 1600x900`, `--seed 42` (same seed, same mansion).
+
+## Controls
+
+| Input | Action |
+|---|---|
+| Mouse | Aim |
+| Left click (hold to repeat) | Fire |
+| Right click | Zoom |
+| WASD, Shift | Walk, run |
+| Space | Jump |
+| 1 / 2 or wheel | Iron ball / explosive shell |
+| E | Sense orbs through walls (recharges) |
+| Esc | Pause, then N new mansion, M mute, Esc quit |
+| F11 | Full screen |
+
+Gamepads work too, including when plugged in mid-game (Xbox names; PlayStation prompts adapt):
+
+| Input | Action |
+|---|---|
+| Left stick, press it | Walk, run |
+| Right stick | Look |
+| RT / LT | Fire / zoom |
+| A | Jump, confirm |
+| Y, LB or RB | Change ammo |
+| X | Sense orbs |
+| Start | Pause, then Y new mansion, Back quit |
+
+Iron balls are unlimited. You start with 4 shells and get one more per orb.
+Your rank depends on how many shots you needed: S up to 14, A up to 24, B up to 36.
+
+## Code
+
+| File | What it does |
+|---|---|
+| `src/physics.cpp` | Rigid bodies, structural support and collapse, cannonball damage |
+| `src/mansion.cpp` | Builds the mansion, furniture and orb hiding places |
+| `src/main.cpp` | Game rules, cannon, effects, HUD, input |
+| `src/render.cpp`, `src/shaders.h` | Renderer and GLSL |
+| `src/audio.cpp` | Synthesised sound effects |
+| `src/gl_load.h` | The OpenGL functions loaded from the driver at startup |
+
+Easy things to tune: `kMat` at the top of `physics.cpp` (how tough each material is),
+the constants at the top of `main.cpp` (ball speed, orb count, shells), and `Gen::build()`
+in `mansion.cpp` (the floor plan).
+
+## Tests
+
+    make test                                # physics, four mansions
+    ./mansion --capture DIR --seed 1         # plays a full game in a hidden window, saves screenshots
+    ./mansion --padtest                      # gamepad controls, using a virtual gamepad
+    ./mansion --bench 7 --size 2880x1800     # frame rate while firing constantly
+
+The font atlas is baked from DejaVu Sans and DejaVu Serif by `tools/bake_font.py`.

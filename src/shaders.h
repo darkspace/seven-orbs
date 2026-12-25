@@ -1,0 +1,427 @@
+// GLSL sources. COMMON is prepended to every shader.
+#pragma once
+
+static const char* COMMON = R"(#version 460 core
+layout(std140, binding = 0) uniform Frame {
+    mat4 VP, SM, TM, iVP, V;
+    vec4 cam;      // xyz, w = 1 when drawing depth only
+    vec4 sunDir, sunCol;
+    vec4 misc;     // time, width, height, light count
+    vec4 proj;     // P[0][0], P[1][1], P[2][2], P[3][2]
+    vec4 lp[16];   // xyz, radius
+    vec4 lc[16];
+};
+float hash1(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float hash3(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
+float noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash1(i), hash1(i + vec2(1, 0)), f.x), mix(hash1(i + vec2(0, 1)), hash1(i + vec2(1, 1)), f.x), f.y);
+}
+float fbm(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a * noise(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+vec3 skyBase(vec3 d) {
+    float h = clamp(d.y, 0.0, 1.0);
+    float toSun = dot(normalize(d.xz + 1e-5), normalize(sunDir.xz)) * 0.5 + 0.5;
+    vec3 zen = vec3(0.10, 0.17, 0.38), hor = mix(vec3(0.42, 0.33, 0.48), vec3(1.25, 0.62, 0.30), toSun * toSun);
+    vec3 c = mix(hor, zen, 1.0 - exp(-h * 4.2));
+    float s = max(dot(d, sunDir.xyz), 0.0);
+    return c + vec3(1.0, 0.5, 0.2) * (0.35 * pow(s, 8.0) + 0.5 * pow(s, 64.0));
+}
+)";
+
+static const char* LIGHTING = R"(
+layout(binding = 0) uniform sampler2DShadow shadowTex;
+layout(binding = 1) uniform sampler2DShadow skyTex;
+layout(binding = 2) uniform sampler2D aoTex;
+float sunShadow(vec3 P, vec3 N) {
+    vec3 q = (SM * vec4(P + N * 0.05, 1)).xyz * 0.5 + 0.5;
+    if (any(lessThan(q.xy, vec2(0.002))) || any(greaterThan(q.xy, vec2(0.998))) || q.z > 0.998) return 1.0;
+    float a = 6.2831 * hash1(gl_FragCoord.xy), s = 0.0;
+    mat2 R = mat2(cos(a), sin(a), -sin(a), cos(a));
+    for (int i = 0; i < 12; i++) {
+        float r = sqrt((float(i) + 0.5) / 12.0), t = float(i) * 2.39996;
+        s += texture(shadowTex, vec3(q.xy + R * vec2(cos(t), sin(t)) * r * 0.00075, q.z - 0.0004));
+    }
+    return s / 12.0;
+}
+// How much open sky a point sees, from a depth map rendered straight down.
+float skyVis(vec3 P, vec3 N) {
+    vec3 q = (TM * vec4(P + N * 0.12 + vec3(0, 0.1, 0), 1)).xyz * 0.5 + 0.5;
+    if (any(lessThan(q.xy, vec2(0.01))) || any(greaterThan(q.xy, vec2(0.99)))) return 1.0;
+    float a = 6.2831 * hash1(gl_FragCoord.yx + 3.7), s = 0.0;
+    mat2 R = mat2(cos(a), sin(a), -sin(a), cos(a));
+    for (int i = 0; i < 10; i++) {
+        float r = sqrt((float(i) + 0.5) / 10.0), t = float(i) * 2.39996;
+        s += texture(skyTex, vec3(q.xy + R * vec2(cos(t), sin(t)) * r * 0.032 + N.xz * vec2(1, -1) * 0.012, q.z));
+    }
+    return s / 10.0;
+}
+vec3 lit(vec3 P, vec3 N, vec3 alb, float gloss, float metal) {
+    vec3 V = normalize(cam.xyz - P);
+    float ao = texture(aoTex, gl_FragCoord.xy / misc.yz).r;
+    float nl = max(dot(N, sunDir.xyz), 0.0);
+    float sh = nl > 0.0 ? sunShadow(P, N) : 0.0;
+    float vis = mix(0.55, 1.0, skyVis(P, N));   // the floor is the indoor light, bright enough to see rooms through the windows
+    vec3 amb = mix(vec3(0.20, 0.15, 0.13), vec3(0.34, 0.37, 0.56), N.y * 0.5 + 0.5);
+    amb += vec3(0.30, 0.17, 0.10) * max(dot(N, normalize(vec3(sunDir.x, 0.1, sunDir.z))), 0.0);
+    vec3 diff = alb * (1.0 - metal);
+    vec3 c = diff * (amb * ao * vis + sunCol.rgb * nl * sh);
+    vec3 H = normalize(V + sunDir.xyz);
+    float p = exp2(gloss * 9.0 + 1.0);
+    vec3 F0 = mix(vec3(0.04), alb, metal);
+    vec3 F = F0 + (1.0 - F0) * pow(1.0 - max(dot(V, H), 0.0), 5.0);
+    c += F * sunCol.rgb * nl * sh * (p + 8.0) / 25.0 * pow(max(dot(N, H), 0.0), p);
+    vec3 R = reflect(-V, N);
+    float fr = pow(1.0 - max(dot(N, V), 0.0), 5.0);
+    c += (F0 + (1.0 - F0) * fr * gloss) * skyBase(normalize(vec3(R.x, max(R.y, 0.02), R.z))) * ao * vis * mix(0.25, 1.0, gloss) * mix(1.0, 0.35, step(R.y, 0.0));
+    for (int i = 0; i < int(misc.w); i++) {
+        vec3 L = lp[i].xyz - P;
+        float d2 = dot(L, L), r = lp[i].w;
+        float at = max(1.0 - d2 / (r * r), 0.0);
+        c += diff * lc[i].rgb * at * at / (lc[i].w + d2) * (max(dot(N, L * inversesqrt(d2 + 1e-4)), 0.0) * 0.85 + 0.15);
+    }
+    return c;
+}
+vec3 fog(vec3 c, vec3 P) {
+    vec3 d = P - cam.xyz; float l = length(d);
+    float f = 1.0 - exp(-max(l - 25.0, 0.0) * 0.0045);
+    return mix(c, skyBase(normalize(vec3(d.x, max(d.y, 0.0) + 0.02 * l, d.z))) * 0.8, f);
+}
+)";
+
+static const char* BOX_VS = R"(
+struct Inst { vec4 a, q, h, r; uvec4 c; };  // pos+seed, quat, half+mat, rest+innerFace, colour/inner/flags/fade
+layout(std430, binding = 1) readonly buffer B { Inst inst[]; };
+uniform mat4 M;
+uniform int base;   // first instance to draw
+out vec3 lpos; out vec3 wpos;
+flat out vec3 ln; flat out int id;
+vec3 rot(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+void main() {
+    Inst I = inst[base + gl_InstanceID];
+    int f = gl_VertexID / 6, k = gl_VertexID % 6;
+    vec2 u = vec2(k == 1 || k == 2 || k == 4 ? 1 : -1, k == 2 || k == 4 || k == 5 ? 1 : -1);
+    int ax = f / 2; float s = (f & 1) == 0 ? 1.0 : -1.0;
+    vec3 p; p[ax] = s; p[(ax + 1) % 3] = u.x * s; p[(ax + 2) % 3] = u.y;
+    ln = vec3(0); ln[ax] = s;
+    float fade = uintBitsToFloat(I.c.w);
+    lpos = p * I.h.xyz;
+    wpos = I.a.xyz + rot(I.q, lpos * fade);
+    id = base + gl_InstanceID;
+    gl_Position = M * vec4(wpos, 1);
+}
+)";
+
+static const char* BOX_FS = R"(
+struct Inst { vec4 a, q, h, r; uvec4 c; };
+layout(std430, binding = 1) readonly buffer B { Inst inst[]; };
+in vec3 lpos; in vec3 wpos;
+flat in vec3 ln; flat in int id;
+out vec4 o;
+vec3 rot(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+float ln1(float x, float p, float hw) {   // anti-aliased line at every multiple of p
+    float d = abs(fract(x / p + 0.5) - 0.5) * p, w = fwidth(x) * 0.8 + 1e-4;
+    return mix(1.0 - smoothstep(hw - w, hw + w, d), 2.0 * hw / p, clamp(w / (p * 0.4), 0.0, 1.0));
+}
+vec3 lin(uint c) { vec3 v = unpackUnorm4x8(c).rgb; return v * v; }
+void main() {
+    Inst I = inst[id];
+    int mat = int(I.h.w + 0.5), inF = int(I.r.w);
+    vec3 half_ = I.h.xyz, col = lin(I.c.x), rp = lpos + I.r.xyz;
+    int ax = abs(ln.x) > 0.5 ? 0 : abs(ln.y) > 0.5 ? 1 : 2;
+    int face = ax * 2 + (ln[ax] > 0.0 ? 0 : 1);
+    vec2 uv = ax == 0 ? rp.zy : ax == 1 ? rp.xz : rp.xy;
+    vec2 luv = ax == 0 ? lpos.zy : ax == 1 ? lpos.xz : lpos.xy;
+    float px = length(fwidth(uv)), detail = clamp(1.0 - px * 12.0, 0.0, 1.0);
+    float gloss = 0.15, metal = 0.0; vec3 emit = vec3(0);
+    // rounded edges
+    vec3 n = ln, e = half_ - abs(lpos);
+    float bev = mat == 9 ? 0.02 : 0.03, minE = 1e3;
+    for (int k = 0; k < 3; k++) if (k != ax) { n[k] = sign(lpos[k]) * clamp(1.0 - e[k] / bev, 0.0, 1.0) * 0.8 * detail; minE = min(minE, e[k]); }
+    float grain = noise(uv * 22.0 + I.a.w * 40.0) - 0.5;
+
+    if (inF == face) {                                   // plastered / papered indoor side
+        vec3 w = lin(I.c.y);
+        float stripe = ax == 1 ? 0.0 : smoothstep(-0.1, 0.1, sin(uv.x * 25.1)) * detail;
+        col = w * (0.92 + 0.12 * stripe) * (1.0 + 0.10 * grain);
+        n = ln;
+    } else if (mat == 0) {                               // brick
+        float row = floor(uv.y / 0.125), u = uv.x + 0.125 * mod(row, 2.0);
+        if (ax == 1) { row = floor(uv.y / 0.125); }
+        float m = max(ln1(uv.y, 0.125, 0.007), ln1(u, 0.25, 0.007));
+        float h = hash1(vec2(floor(u / 0.25), row) + float(ax) * 7.0) - 0.5;
+        col *= 1.0 + 0.45 * h * detail + 0.35 * grain * detail;
+        col = mix(col, vec3(0.36, 0.33, 0.29) * 0.8, m * 0.75);
+        col *= 0.88 + 0.24 * fbm(uv * 0.35);
+        n += vec3(0.0, m * 0.0, 0.0);
+    } else if (mat == 1 || mat == 8) {                   // stone
+        col *= 0.82 + 0.36 * fbm(uv * 3.1 + I.a.w * 9.0) + 0.2 * grain * detail;
+        col *= 1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.02, minE)) * detail;
+    } else if (mat == 2) {                               // interior wall
+        col *= ax == 1 ? 1.0 : 0.94 + 0.1 * smoothstep(-0.1, 0.1, sin(uv.x * 25.1)) * detail;
+        if (e.x < 0.0) col *= 0.5;
+        col *= 1.0 + 0.1 * grain;
+    } else if (mat == 3 || mat == 4 || mat == 7 || mat == 12) {       // timber
+        vec2 g = half_.x > half_.z ? uv : uv.yx;
+        if (mat == 4) { float b = ln1(g.y, 0.2, 0.004); float h = hash1(vec2(floor(g.y / 0.2), I.a.w * 50.0)); col *= (0.85 + 0.35 * h) * (1.0 - 0.6 * b); gloss = 0.45; }
+        col *= 1.0 + 0.35 * (noise(vec2(g.x * 3.0, g.y * 60.0) + I.a.w * 31.0) - 0.5) * detail;
+        if (mat == 7 || mat == 12) gloss = 0.4;
+    } else if (mat == 5) {                               // roof slates
+        bool alongX = abs(I.q.x) > abs(I.q.z);
+        vec2 t = alongX ? vec2(lpos.x + I.r.x, lpos.z) : vec2(lpos.z + I.r.z, lpos.x);
+        float edge = alongX ? half_.z : half_.x;
+        float v = (t.y + edge) / (2.0 * edge) * 4.0, row = floor(v), u = t.x + 0.14 * mod(row, 2.0);
+        if (ax == 1) {
+            float h = hash1(vec2(floor(u / 0.28), row) + I.a.w * 13.0);
+            col *= 0.75 + 0.5 * h * detail + 0.25 * (1.0 - detail);
+            col *= 1.0 - 0.5 * ln1(u, 0.28, 0.006);
+            float d = abs(fract(v + 0.5) - 0.5), w = fwidth(v);
+            col *= 1.0 - 0.55 * (1.0 - smoothstep(0.03, 0.05 + w, d)) * clamp(1.0 - w * 2.0, 0.0, 1.0);
+            n.xz = vec2(0);
+        }
+        gloss = 0.35;
+    } else if (mat == 6) {                               // window: painted frame round a clear pane
+        n = ln;
+#ifdef PANE
+        if (minE < 0.045) discard;
+        vec3 N = rot(I.q, ln), V = normalize(cam.xyz - wpos);
+        float fr = pow(1.0 - max(dot(N, V), 0.0), 5.0);
+        o = vec4(lit(wpos, N, vec3(0.0), 0.95, 0.0) * 0.8, 0.07 + 0.5 * fr);   // reflections over a faint tint
+        return;
+#endif
+#ifdef FRAME
+        if (minE >= 0.045) discard;
+#endif
+        col = vec3(0.62, 0.58, 0.50); gloss = 0.2;
+    } else if (mat == 9) {                               // orb chest
+        col *= 1.0 + 0.4 * (noise(vec2(uv.x * 4.0, uv.y * 50.0)) - 0.5);
+        float band = 1.0 - smoothstep(0.035, 0.045, minE);
+        col = mix(col, vec3(0.75, 0.50, 0.16), band); metal = band * 0.8; gloss = mix(0.4, 0.75, band);
+        if ((I.c.z & 1u) == 1u) emit = vec3(0.10, 0.95, 0.85) * band * (1.2 + 0.8 * sin(misc.x * 3.0));
+    } else if (mat == 10) {                              // foliage
+        float f = noise(uv * 9.0 + I.a.w * 20.0) * 0.6 + noise(uv * 23.0) * 0.4;
+        col *= 0.45 + 1.1 * f; n += (vec3(hash3(floor(rp * 11.0)), hash3(floor(rp * 11.0) + 5.0), hash3(floor(rp * 11.0) + 9.0)) - 0.5) * 0.9 * detail;
+    } else { col *= 1.0 + 0.2 * grain; gloss = 0.5; metal = 0.6; }
+
+    vec3 N = normalize(rot(I.q, normalize(n)));
+    o = vec4(fog(lit(wpos, N, col, gloss, metal) + emit, wpos), 1);
+}
+)";
+
+// Depth-only pass for windows: the frame casts shadows, the pane lets light through.
+static const char* FRAME_DEPTH_FS = R"(
+struct Inst { vec4 a, q, h, r; uvec4 c; };
+layout(std430, binding = 1) readonly buffer B { Inst inst[]; };
+in vec3 lpos; flat in vec3 ln; flat in int id;
+void main() {
+    vec3 e = inst[id].h.xyz - abs(lpos) + abs(ln) * 1e3;
+    if (min(e.x, min(e.y, e.z)) >= 0.045) discard;
+}
+)";
+
+static const char* MESH_VS = R"(
+struct Vtx { vec4 p, n; };
+layout(std430, binding = 2) readonly buffer Vb { Vtx vtx[]; };
+uniform mat4 M, model;
+out vec3 wpos; out vec3 nrm; out vec3 lpos;
+void main() {
+    Vtx v = vtx[gl_VertexID];
+    lpos = v.p.xyz;
+    wpos = (model * vec4(v.p.xyz, 1)).xyz;
+    nrm = mat3(model) * v.n.xyz;
+    gl_Position = M * vec4(wpos, 1);
+}
+)";
+static const char* MESH_FS = R"(
+in vec3 wpos; in vec3 nrm; in vec3 lpos;
+uniform vec4 color;   // rgb, gloss
+uniform vec4 extra;   // emissive rgb, metal
+out vec4 o;
+void main() {
+    vec3 N = normalize(nrm), V = normalize(cam.xyz - wpos);
+    vec3 c = lit(wpos, N, color.rgb * color.rgb * (0.9 + 0.2 * noise(lpos.xy * 9.0 + lpos.z * 5.0)), color.a, extra.w);
+    if (dot(extra.rgb, vec3(1)) > 0.0) {
+        float f = 1.0 - max(dot(N, V), 0.0), sw = fbm(lpos.xy * 5.0 + lpos.z * 4.0 + misc.x * 0.8);
+        c += extra.rgb * (0.7 + 2.2 * f * f + 1.4 * sw);
+    }
+    o = vec4(fog(c, wpos), 1);
+}
+)";
+
+static const char* GROUND_VS = R"(
+uniform mat4 M;
+out vec3 wpos;
+void main() {
+    vec2 u = vec2[6](vec2(-1), vec2(-1, 1), vec2(1), vec2(-1), vec2(1), vec2(1, -1))[gl_VertexID];
+    wpos = vec3(u.x * 420.0, 0, u.y * 420.0);
+    gl_Position = M * vec4(wpos, 1);
+}
+)";
+static const char* GROUND_FS = R"(
+in vec3 wpos;
+out vec4 o;
+void main() {
+    vec2 p = wpos.xz;
+    float d = length(cam.xyz - wpos), det = clamp(1.0 - d / 70.0, 0.0, 1.0);
+    float big = fbm(p * 0.07), mid = fbm(p * 0.6), fine = noise(p * 14.0) * 0.6 + noise(p * vec2(41.0, 37.0)) * 0.4;
+    vec3 g = mix(vec3(0.045, 0.085, 0.022), vec3(0.12, 0.13, 0.04), big * 0.7 + mid * 0.4);
+    g *= 0.75 + 0.6 * mix(0.5, fine, det);
+    float stripe = sin(p.x * 1.57) * 0.5 + 0.5; g *= 0.94 + 0.12 * smoothstep(0.4, 0.6, stripe);
+    // gravel drive up to the porch and round the house
+    float w = 0.35 * (fbm(p * 1.3) - 0.5);
+    float path = 1.0 - smoothstep(1.9, 2.15, abs(p.x) + w);
+    path *= smoothstep(9.0, 9.6, p.y);
+    float ring = 1.0 - smoothstep(1.6, 1.9, abs(length(p * vec2(0.8, 1.0) - vec2(0, 2.0)) - 24.0) + w);
+    path = max(path * step(p.y, 60.0), ring);
+    vec3 gr = vec3(0.30, 0.25, 0.19) * (0.7 + 0.6 * mix(0.5, noise(p * 19.0) * 0.5 + noise(p * 47.0) * 0.5, det));
+    vec3 c = mix(g, gr, path);
+    vec3 N = normalize(vec3((noise(p * 9.0) - 0.5) * 0.35 * det, 1, (noise(p * 9.0 + 31.0) - 0.5) * 0.35 * det));
+    o = vec4(fog(lit(wpos, N, c, 0.08, 0.0), wpos), 1);
+}
+)";
+
+static const char* TRI_VS = R"(
+out vec2 uv;
+void main() { uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(uv * 2.0 - 1.0, 1.0, 1.0); }
+)";
+static const char* SKY_FS = R"(
+in vec2 uv; out vec4 o;
+void main() {
+    vec4 p = iVP * vec4(uv * 2.0 - 1.0, 1, 1);
+    vec3 d = normalize(p.xyz / p.w - cam.xyz);
+    vec3 c = skyBase(d);
+    float s = dot(d, sunDir.xyz);
+    c += vec3(9.0, 5.5, 2.6) * smoothstep(0.99955, 0.9998, s);
+    if (d.y > 0.0) {
+        vec2 q = d.xz / (d.y + 0.16) * 1.1 + vec2(misc.x * 0.004, 0);
+        float cl = smoothstep(0.48, 0.80, fbm(q) + 0.18 * fbm(q * 3.7));
+        vec3 cc = mix(vec3(0.42, 0.33, 0.45), vec3(1.5, 0.78, 0.45), pow(max(s, 0.0), 1.5) * 0.7 + 0.25);
+        c = mix(c, cc, cl * 0.75 * smoothstep(0.01, 0.14, d.y));
+    }
+    float a = atan(d.x, d.z);   // distant hills
+    float hill = 0.035 + 0.045 * fbm(vec2(a * 3.0, 2.0)) + 0.012 * noise(vec2(a * 60.0, 5.0));
+    float hill2 = 0.02 + 0.04 * fbm(vec2(a * 5.0, 9.0)) + 0.010 * noise(vec2(a * 110.0, 1.0));
+    c = mix(c, skyBase(vec3(d.x, 0.02, d.z)) * vec3(0.42, 0.42, 0.52), smoothstep(hill + 0.002, hill, d.y));
+    c = mix(c, skyBase(vec3(d.x, 0.02, d.z)) * vec3(0.20, 0.22, 0.24), smoothstep(hill2 + 0.002, hill2, d.y));
+    o = vec4(c, 1);
+}
+)";
+
+static const char* AO_FS = R"(
+in vec2 uv; out vec4 o;
+layout(binding = 0) uniform sampler2D depthTex;
+vec3 vpos(vec2 u) {
+    float z = proj.w / ((texture(depthTex, u).r * 2.0 - 1.0) + proj.z);   // distance along -z
+    return vec3((u * 2.0 - 1.0) / proj.xy * z, -z);
+}
+void main() {
+    vec3 p = vpos(uv);
+    if (-p.z > 120.0) { o = vec4(1); return; }
+    vec2 t = 1.0 / misc.yz;
+    vec3 r = vpos(uv + vec2(t.x, 0)) - p, l = p - vpos(uv - vec2(t.x, 0)), u = vpos(uv + vec2(0, t.y)) - p, d = p - vpos(uv - vec2(0, t.y));
+    vec3 n = normalize(cross(abs(r.z) < abs(l.z) ? r : l, abs(u.z) < abs(d.z) ? u : d));
+    float R = 1.0, rad = R * proj.y * 0.5 / -p.z, a0 = 6.2831 * hash1(gl_FragCoord.xy), s = 0.0;
+    for (int i = 0; i < 14; i++) {
+        float k = (float(i) + 0.5) / 14.0, a = a0 + float(i) * 2.39996;
+        vec3 v = vpos(uv + vec2(cos(a) * misc.z / misc.y, sin(a)) * rad * k) - p;
+        float vv = dot(v, v), f = max(R * R - vv, 0.0);
+        s += f * f * f * max((dot(v, n) - 0.02 - 0.0012 * -p.z) / (vv + 0.02), 0.0);
+    }
+    o = vec4(clamp(1.0 - s * 4.5 / 14.0, 0.0, 1.0));
+}
+)";
+static const char* BLUR_FS = R"(
+in vec2 uv; out vec4 o;
+layout(binding = 0) uniform sampler2D tex; layout(binding = 1) uniform sampler2D depthTex;
+float z(vec2 u) { return proj.w / ((texture(depthTex, u).r * 2.0 - 1.0) + proj.z); }
+void main() {
+    vec2 t = 2.0 / misc.yz; float c = z(uv), s = 0.0, w = 0.0;
+    for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+        vec2 u = uv + vec2(x, y) * t; float k = max(1.0 - abs(z(u) - c) * 3.0 / (1.0 + c * 0.1), 0.001);
+        s += texture(tex, u).r * k; w += k;
+    }
+    o = vec4(s / w);
+}
+)";
+
+static const char* PART_VS = R"(
+struct Pt { vec4 p, c, m; };   // pos+size, premultiplied colour, rotation / noise / softness / ignore depth
+layout(std430, binding = 3) readonly buffer Pb { Pt pt[]; };
+out vec2 q; flat out vec4 col; flat out vec4 m; out float vz;
+void main() {
+    Pt P = pt[gl_InstanceID];
+    vec2 u = vec2[6](vec2(-1), vec2(1, -1), vec2(1), vec2(-1), vec2(1), vec2(-1, 1))[gl_VertexID];
+    float s = sin(P.m.x), c = cos(P.m.x);
+    vec4 v = V * vec4(P.p.xyz, 1);
+    v.xy += u * P.p.w; q = mat2(c, s, -s, c) * u; vz = -v.z; col = P.c; m = P.m;
+    gl_Position = vec4(v.xy * proj.xy, proj.z * v.z + proj.w, -v.z);
+}
+)";
+static const char* PART_FS = R"(
+in vec2 q; flat in vec4 col; flat in vec4 m; in float vz; out vec4 o;
+layout(binding = 0) uniform sampler2D depthTex;
+void main() {
+    float r = length(q), a = 1.0 - smoothstep(0.0, 1.0, r);
+    if (m.y > 0.0) a *= smoothstep(0.15, 0.85, fbm(q * 1.7 + m.x * 13.0) + 0.35 * (1.0 - r));
+    else a *= a;
+    if (m.w < 0.5) {
+        float z = proj.w / ((texture(depthTex, gl_FragCoord.xy / misc.yz).r * 2.0 - 1.0) + proj.z);
+        a *= clamp((z - vz) / max(m.z, 0.01) + (m.z < 0.02 ? 1.0 : 0.0), 0.0, 1.0);
+    }
+    a *= clamp((vz - 0.6) * 0.7, 0.0, 1.0);
+    if (a < 0.002) discard;
+    o = col * a;
+}
+)";
+
+static const char* DOWN_FS = R"(
+in vec2 uv; out vec4 o; layout(binding = 0) uniform sampler2D tex; uniform vec4 k;  // texel, first
+vec3 g(vec2 d) { vec3 c = min(texture(tex, uv + d * k.xy).rgb, vec3(40)); if (k.z > 0.5) { float l = max(c.r, max(c.g, c.b)); c *= smoothstep(1.6, 4.0, l) / (1.0 + l * 0.06); } return c; }
+void main() { o = vec4((g(vec2(0)) * 4.0 + g(vec2(-1, -1)) + g(vec2(1, -1)) + g(vec2(-1, 1)) + g(vec2(1, 1)) + 2.0 * (g(vec2(2, 0)) + g(vec2(-2, 0)) + g(vec2(0, 2)) + g(vec2(0, -2)))) / 16.0, 1); }
+)";
+static const char* UP_FS = R"(
+in vec2 uv; out vec4 o; layout(binding = 0) uniform sampler2D tex; uniform vec4 k;
+void main() { vec3 s = vec3(0); for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) s += texture(tex, uv + vec2(x, y) * k.xy).rgb * (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0); o = vec4(s / 16.0, 1); }
+)";
+static const char* POST_FS = R"(
+in vec2 uv; out vec4 o; layout(binding = 0) uniform sampler2D tex; layout(binding = 1) uniform sampler2D bloom; uniform vec4 k;  // flash, dim
+vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+void main() {
+    vec3 c = texture(tex, uv).rgb + texture(bloom, uv).rgb * 0.20;
+    c *= 0.80 + k.x;
+    vec2 v = uv - 0.5; c *= 1.0 - dot(v, v) * 0.55;
+    c = pow(aces(c), vec3(1.0 / 2.2));
+    c = mix(vec3(dot(c, vec3(0.3, 0.6, 0.1))), c, 1.08) * (1.0 - k.y);
+    o = vec4(c + (hash1(gl_FragCoord.xy + misc.x) - 0.5) / 255.0, 1);
+}
+)";
+
+static const char* HUD_VS = R"(
+struct Hv { vec4 a, c; };   // xy uv, colour ; packed mode in following element
+struct Hq { vec4 pos, uv, col, m; };  // rects: xy wh, uv0 uv1, colour, mode / params
+layout(std430, binding = 4) readonly buffer Hb { Hq hq[]; };
+out vec2 uv; out vec2 q; flat out vec4 col; flat out vec4 m;
+void main() {
+    Hq H = hq[gl_InstanceID];
+    vec2 u = vec2[6](vec2(0), vec2(1, 0), vec2(1), vec2(0), vec2(1), vec2(0, 1))[gl_VertexID];
+    vec2 p = H.pos.xy + u * H.pos.zw;
+    uv = mix(H.uv.xy, H.uv.zw, u); q = u * 2.0 - 1.0; col = H.col; m = H.m;
+    gl_Position = vec4(p / misc.yz * vec2(2, -2) + vec2(-1, 1), 0, 1);
+}
+)";
+static const char* HUD_FS = R"(
+in vec2 uv; in vec2 q; flat in vec4 col; flat in vec4 m; out vec4 o;
+layout(binding = 0) uniform sampler2D font;
+void main() {
+    float a = 1.0;
+    if (m.x == 1.0) { a = texture(font, uv).r; }
+    else if (m.x == 2.0) {   // ring or arc: inner radius m.y, fraction m.z
+        float r = length(q), w = fwidth(r);
+        a = smoothstep(1.0, 1.0 - 1.5 * w, r) * smoothstep(m.y - 1.5 * w, m.y, r);
+        if (m.y <= 0.0) a = smoothstep(1.0, 1.0 - 1.5 * w, r);
+        float t = atan(q.x, -q.y) / 6.28318; if (t < 0.0) t += 1.0;
+        a *= step(t, m.z);
+    } else if (m.x == 3.0) { a = smoothstep(1.0, 0.0, length(q)); a *= a; }
+    else if (m.x == 4.0) { a = smoothstep(0.0, 0.5, 1.0 - abs(q.x)); }
+    o = vec4(col.rgb, col.a * a);
+}
+)";
