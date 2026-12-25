@@ -161,7 +161,6 @@ void main() {
         col *= 1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.02, minE)) * detail;
     } else if (mat == 2) {                               // interior wall
         col *= ax == 1 ? 1.0 : 0.94 + 0.1 * smoothstep(-0.1, 0.1, sin(uv.x * 25.1)) * detail;
-        if (e.x < 0.0) col *= 0.5;
         col *= 1.0 + 0.1 * grain;
     } else if (mat == 3 || mat == 4 || mat == 7 || mat == 12) {       // timber
         vec2 g = half_.x > half_.z ? uv : uv.yx;
