@@ -13,10 +13,11 @@ struct Pad {
     SDL_GameController* dev = nullptr;
     int32_t id = -1;
     bool playstation = false;
+    bool virtualOnly = false;  // for --padtest: ignore any real gamepad that is plugged in
 
     // Uses the first controller found; others are ignored until it is unplugged.
     void open(int index) {
-        if (dev || !SDL_IsGameController(index) || !(dev = SDL_GameControllerOpen(index))) return;
+        if (dev || (virtualOnly && !SDL_JoystickIsVirtual(index)) || !SDL_IsGameController(index) || !(dev = SDL_GameControllerOpen(index))) return;
         id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(dev));
         auto t = SDL_GameControllerGetType(dev);
         playstation = t == SDL_CONTROLLER_TYPE_PS3 || t == SDL_CONTROLLER_TYPE_PS4 || t == SDL_CONTROLLER_TYPE_PS5;

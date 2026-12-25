@@ -743,7 +743,7 @@ int main(int argc, char** argv) {
     static PadTest test;
     static bool clicked = false;  // a quick click can press and release within one frame
     static bool mouseFire = false, mouseZoom = false, padRun = false, padJumpHeld = false;
-    if (padTest) test.attach();
+    if (padTest) { pad.virtualOnly = true; test.attach(); }
     static Scene s;
     static bool quit = false;
     static uint64_t last = SDL_GetPerformanceCounter();
