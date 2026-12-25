@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mansion Breaker</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #14101a; overflow: hidden; }
+  #canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; outline: none; }
+  #note { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px;
+          background: #14101a; color: #f6ecd8; font: 20px/1.5 Georgia, serif; white-space: pre-line; }
+  #note[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="-1"></canvas>
+<div id="note" role="status">Building the mansion…</div>
+<script>
+  const note = document.getElementById('note'), canvas = document.getElementById('canvas');
+  const errors = [];
+  const fail = (text) => { note.hidden = false; note.textContent = text; };
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  canvas.addEventListener('webglcontextlost', () => fail('The graphics driver reset.\nReload the page to play again.'));
+  // Options go in the address: index.html?seed=42 is the same as ./mansion --seed 42
+  const args = [];
+  for (const [key, value] of new URLSearchParams(location.search)) if (['seed', 'bench'].includes(key)) args.push('--' + key, value);
+  var Module = {
+    canvas,
+    arguments: args,
+    print: (t) => console.log(t),
+    printErr: (t) => { errors.push(t); console.warn(t); },
+    onExit: (code) => { if (code) fail('The game could not start.\n' + errors.slice(-3).join('\n')); },
+    onAbort: () => fail('The game stopped unexpectedly.\n' + errors.slice(-3).join('\n')),
+    postRun: [() => { note.hidden = true; }],
+  };
+  if (!document.createElement('canvas').getContext('webgl2')) {
+    fail('This game needs WebGL 2, which this browser or graphics driver does not offer.');
+  }
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>

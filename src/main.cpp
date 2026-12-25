@@ -8,6 +8,13 @@
 #include "mansion.h"
 #include "pad.h"
 #include "render.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#include <emscripten/html5.h>
+static const bool WEB = true;
+#else
+static const bool WEB = false;
+#endif
 
 #ifdef _WIN32
 // Laptops with two graphics chips: ask for the fast one.
@@ -530,8 +537,8 @@ struct Game {
         if (paused) {
             R.text(s, cx, H * 0.34f, 64 * u, "Paused", CREAM, 1, 0.5f, 1);
             R.text(s, cx, H * 0.34f + 96 * u, 24 * u, padUi ? std::string("Press ") + btn(PAD_A) + " to continue" : "Click to continue", CREAM, 1, 0.5f);
-            R.text(s, cx, H * 0.34f + 136 * u, 21 * u, padUi ? std::string(btn(PAD_Y)) + " new mansion     " + btn(PAD_BACK) + " quit"
-                          : "N new mansion     M mute     F11 full screen     Esc quit", CREAM, 0.85f, 0.5f);
+            R.text(s, cx, H * 0.34f + 136 * u, 21 * u, padUi ? std::string(btn(PAD_Y)) + " new mansion     " + (WEB ? "" : std::string(btn(PAD_BACK)) + " quit")
+                          : WEB ? "N new mansion     M mute     F11 full screen" : "N new mansion     M mute     F11 full screen     Esc quit", CREAM, 0.85f, 0.5f);
         }
     }
     int standing() const { return world.origPieces ? (int)(100.0f * world.stats.attached / world.origPieces + 0.5f) : 100; }
@@ -694,32 +701,35 @@ struct PadTest {
 };
 
 int main(int argc, char** argv) {
+    // Everything the main loop uses is static, because in a browser the loop outlives main().
     std::string capDir;
-    uint32_t seed = (uint32_t)std::chrono::system_clock::now().time_since_epoch().count();
-    bool windowed = false, padTest = false;
+    static uint32_t seed = (uint32_t)std::chrono::system_clock::now().time_since_epoch().count();
+    static bool padTest = false;
+    static double bench = 0;
+    bool windowed = WEB, gles = WEB;
     int winW = 1600, winH = 900;
-    double bench = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--capture") && i + 1 < argc) capDir = argv[++i];
         else if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed = (uint32_t)strtoul(argv[++i], nullptr, 10);
         else if (!strcmp(argv[i], "--windowed")) windowed = true;
         else if (!strcmp(argv[i], "--size") && i + 1 < argc && sscanf(argv[i + 1], "%dx%d", &winW, &winH) == 2) { i++; windowed = true; }
+        else if (!strcmp(argv[i], "--gles")) gles = true;  // use the same OpenGL level as the browser version
         else if (!strcmp(argv[i], "--padtest")) padTest = windowed = true;
         else if (!strcmp(argv[i], "--bench") && i + 1 < argc) bench = atof(argv[++i]);
-        else { printf("usage: %s [--windowed] [--size WxH] [--seed N] [--bench SECONDS] [--padtest] [--capture DIR]\n", argv[0]); return 1; }
+        else { printf("usage: %s [--windowed] [--size WxH] [--seed N] [--bench SECONDS] [--padtest] [--capture DIR] [--gles]\n", argv[0]); return 1; }
     }
     bool cap = !capDir.empty();
     if (padTest) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");  // render at full resolution on scaled Windows displays
     if (SDL_Init(SDL_INIT_VIDEO | (cap ? 0 : SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER))) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 6);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, gles ? 0 : 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, gles ? SDL_GL_CONTEXT_PROFILE_ES : SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
     uint32_t wf = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | (cap || padTest || bench > 0 ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN) | (cap || windowed ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
-    SDL_Window* win = SDL_CreateWindow("Mansion Breaker", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, winW, winH, wf);
-    if (!win || !SDL_GL_CreateContext(win)) { fprintf(stderr, "Could not create an OpenGL 4.6 window: %s\n", SDL_GetError()); return 1; }
+    static SDL_Window* win = SDL_CreateWindow("Mansion Breaker", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, winW, winH, wf);
+    if (!win || !SDL_GL_CreateContext(win)) { fprintf(stderr, "Could not create an OpenGL 3.3 window: %s\n", SDL_GetError()); return 1; }
     static Renderer R;
     if (!R.init(SDL_GL_GetProcAddress)) return 1;
     static Game g;
@@ -728,30 +738,34 @@ int main(int argc, char** argv) {
     if (!g.audio.init()) fprintf(stderr, "No audio device: %s\n", SDL_GetError());
     SDL_GL_SetSwapInterval(bench > 0 || padTest ? 0 : 1);
     g.start(seed);
-    Input in;
-    Pad pad;
-    PadTest test;
-    bool mouseFire = false, mouseZoom = false, padRun = false, padJumpHeld = false;
+    static Input in;
+    static Pad pad;
+    static PadTest test;
+    static bool clicked = false;  // a quick click can press and release within one frame
+    static bool mouseFire = false, mouseZoom = false, padRun = false, padJumpHeld = false;
     if (padTest) test.attach();
-    Scene s;
-    bool quit = false;
-    uint64_t last = SDL_GetPerformanceCounter();
-    const uint8_t* keys = SDL_GetKeyboardState(nullptr);
-    auto pause = [&](bool p) { g.paused = p; mouseFire = mouseZoom = padRun = false; padJumpHeld = true; SDL_SetRelativeMouseMode(!p && g.state == Game::PLAY ? SDL_TRUE : SDL_FALSE); };
+    static Scene s;
+    static bool quit = false;
+    static uint64_t last = SDL_GetPerformanceCounter();
+    static const uint8_t* keys = SDL_GetKeyboardState(nullptr);
+    static auto pause = [](bool p) { g.paused = p; mouseFire = mouseZoom = padRun = false; padJumpHeld = true; SDL_SetRelativeMouseMode(!p && g.state == Game::PLAY ? SDL_TRUE : SDL_FALSE); };
     // The main button: start, continue, or the next mansion. Returns false during play.
-    auto confirm = [&] {
+    static auto confirm = [] {
         if (g.state == Game::TITLE) { g.state = Game::PLAY; pause(false); }
         else if (g.state == Game::WIN) { if (g.winT > 1.2f) { g.start(++seed); g.state = Game::PLAY; pause(false); } }
         else if (g.paused) pause(false);
         else return false;
         return true;
     };
-    const double t0 = ms();
-    int benchFrames = 0;
-    while (!quit) {
+    static const double t0 = ms();
+    static int benchFrames = 0;
+    static double cpuSum = 0, cpuWorst = 0;
+    // One frame. Returns false when the game should end.
+    static auto tick = []() -> bool {
         if (bench > 0 && ms() - t0 > bench * 1000) {
-            printf("bench: %d frames, %.0f fps, window %dx%d, scene %dx%d, gpu %.1f ms\n", benchFrames, benchFrames / bench, R.W, R.H, R.rW, R.rH, R.gpuMs);
-            break;
+            printf("bench: %d frames, %.0f fps, window %dx%d, scene %dx%d, gpu %.1f ms, game and physics avg %.1f worst %.1f ms\n",
+                   benchFrames, benchFrames / bench, R.W, R.H, R.rW, R.rH, R.gpuMs, cpuSum / benchFrames, cpuWorst);
+            return false;
         }
         benchFrames++;
         SDL_Event e;
@@ -765,7 +779,7 @@ int main(int argc, char** argv) {
             } else if (e.type == SDL_MOUSEBUTTONDOWN) {
                 g.padUi = false;
                 if (confirm()) {}
-                else if (e.button.button == 1) mouseFire = true;
+                else if (e.button.button == 1) mouseFire = clicked = true;
                 else if (e.button.button == 3) mouseZoom = true;
             } else if (e.type == SDL_MOUSEBUTTONUP) {
                 if (e.button.button == 1) mouseFire = false;
@@ -774,7 +788,10 @@ int main(int argc, char** argv) {
             else if (e.type == SDL_KEYDOWN && !e.key.repeat) {
                 int k = e.key.keysym.scancode;
                 g.padUi = false;
-                if (k == SDL_SCANCODE_ESCAPE) { if (g.state == Game::PLAY && !g.paused) pause(true); else quit = true; }
+                if (k == SDL_SCANCODE_ESCAPE) { if (g.state == Game::PLAY && !g.paused) pause(true); else if (!WEB) quit = true; }
+#ifdef __EMSCRIPTEN__
+                else if (k == SDL_SCANCODE_F11) EM_ASM({ document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); });
+#endif
                 else if (k == SDL_SCANCODE_F11) SDL_SetWindowFullscreen(win, (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
                 else if (k == SDL_SCANCODE_M) g.audio.muted = !g.audio.muted;
                 else if (k == SDL_SCANCODE_N && g.paused) { g.start(++seed); pause(false); }
@@ -798,7 +815,7 @@ int main(int argc, char** argv) {
                 if ((b == PAD_A || b == PAD_START) && confirm()) {}
                 else if (b == PAD_START) pause(true);
                 else if (wasPaused && b == PAD_Y) { g.start(++seed); pause(false); }
-                else if (wasPaused && b == PAD_BACK) quit = true;
+                else if (wasPaused && b == PAD_BACK && !WEB) quit = true;
                 else if (g.state == Game::PLAY && !g.paused) {
                     if (b == PAD_Y || b == PAD_LB || b == PAD_RB) { g.ammo = 3 - g.ammo; g.audio.play(S_CLICK, 0.5f); }
                     if (b == PAD_X) g.useSense();
@@ -817,14 +834,15 @@ int main(int argc, char** argv) {
         if (in.mx != 0 || in.my != 0 || lookX != 0 || lookY != 0 || pad.trigger(PAD_RT)) g.padUi = true;
         in.fast = keys[SDL_SCANCODE_LSHIFT] || padRun;
         in.jump = keys[SDL_SCANCODE_SPACE] || (pad.button(PAD_A) && !padJumpHeld);
-        in.fire = mouseFire || pad.trigger(PAD_RT);
+        in.fire = mouseFire || clicked || pad.trigger(PAD_RT);
+        clicked = false;
         in.zoom = mouseZoom || pad.trigger(PAD_LT);
         uint64_t now = SDL_GetPerformanceCounter();
         float dt = std::min(0.1f, (float)((double)(now - last) / (double)SDL_GetPerformanceFrequency()));
         last = now;
         if (padTest) {
             dt = DT;
-            if (!test.step(g, pad)) break;
+            if (!test.step(g, pad)) return false;
         }
         if (g.state == Game::PLAY && !g.paused) {
             // Squared response: fine aim near the centre, quick turns at the edge. Slower when zoomed in.
@@ -838,16 +856,43 @@ int main(int argc, char** argv) {
             in.fire = in.l = true;
             g.yaw = std::atan2(-g.feet.x, g.feet.z) + 0.25f * std::sin(g.time);
         }
+        double cpu0 = ms();
         g.update(dt, in);
+        double cpu = ms() - cpu0;
+        cpuSum += cpu;
+        cpuWorst = std::max(cpuWorst, cpu);
         if (g.rumble > 0) { pad.rumble(g.rumble, 160); g.rumble = 0; }
         if (bench <= 0 && g.state != before) pause(false);  // releases the mouse on the win screen
         int w, h;
+#ifdef __EMSCRIPTEN__
+        // The page's CSS decides how big the canvas looks; give it one pixel per screen pixel.
+        double cw = 1, ch = 1, dpr = emscripten_get_device_pixel_ratio();
+        emscripten_get_element_css_size("#canvas", &cw, &ch);
+        int haveW = 0, haveH = 0;
+        w = std::max(64, (int)(cw * dpr + 0.5)); h = std::max(64, (int)(ch * dpr + 0.5));
+        emscripten_get_canvas_element_size("#canvas", &haveW, &haveH);
+        if (w != haveW || h != haveH) emscripten_set_canvas_element_size("#canvas", w, h);
+#else
         SDL_GL_GetDrawableSize(win, &w, &h);
+#endif
+        R.frameMs = dt * 1000;
+        R.cpuMs = (float)cpu;
         R.resize(w, h);
         g.buildScene(s, R);
         R.draw(s, true);
         SDL_GL_SwapWindow(win);
-    }
+        return !quit;
+    };
+#ifdef __EMSCRIPTEN__
+    // The browser swallows the Esc that releases the mouse, so pause when the mouse is released.
+    emscripten_set_pointerlockchange_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, nullptr, false, [](int, const EmscriptenPointerlockChangeEvent* e, void*) -> bool {
+        if (!e->isActive && g.state == Game::PLAY && !g.paused && !g.padUi) pause(true);
+        return true;
+    });
+    emscripten_set_main_loop([] { if (!tick()) emscripten_cancel_main_loop(); }, 0, true);
+#else
+    while (tick()) {}
+#endif
     pad.close();
     g.audio.shutdown();
     SDL_Quit();

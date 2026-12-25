@@ -1,8 +1,12 @@
-// GLSL sources. COMMON is prepended to every shader.
+// GLSL sources, written in the subset shared by desktop GLSL 3.30 and WebGL 2 / GLSL ES 3.00:
+// no storage buffers, no layout(binding), no implicit int-to-float conversion.
+// A header and COMMON are prepended to every shader. Texture units are fixed by name in Renderer::build().
 #pragma once
 
-static const char* COMMON = R"(#version 460 core
-layout(std140, binding = 0) uniform Frame {
+static const char* HEAD_GL = "#version 330 core\n";
+static const char* HEAD_ES = "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nprecision highp sampler2DShadow;\n";
+static const char* COMMON = R"(
+layout(std140) uniform Frame {
     mat4 VP, SM, TM, iVP, V;
     vec4 cam;      // xyz, w = 1 when drawing depth only
     vec4 sunDir, sunCol;
@@ -29,9 +33,9 @@ vec3 skyBase(vec3 d) {
 )";
 
 static const char* LIGHTING = R"(
-layout(binding = 0) uniform sampler2DShadow shadowTex;
-layout(binding = 1) uniform sampler2DShadow skyTex;
-layout(binding = 2) uniform sampler2D aoTex;
+uniform sampler2DShadow shadowTex;
+uniform sampler2DShadow skyTex;
+uniform sampler2D aoTex;
 float sunShadow(vec3 P, vec3 N) {
     vec3 q = (SM * vec4(P + N * 0.05, 1)).xyz * 0.5 + 0.5;
     if (any(lessThan(q.xy, vec2(0.002))) || any(greaterThan(q.xy, vec2(0.998))) || q.z > 0.998) return 1.0;
@@ -89,44 +93,43 @@ vec3 fog(vec3 c, vec3 P) {
 )";
 
 static const char* BOX_VS = R"(
-struct Inst { vec4 a, q, h, r; uvec4 c; };  // pos+seed, quat, half+mat, rest+innerFace, colour/inner/flags/fade
-layout(std430, binding = 1) readonly buffer B { Inst inst[]; };
+layout(location = 0) in vec4 a;    // per instance: position, seed
+layout(location = 1) in vec4 q;    // rotation
+layout(location = 2) in vec4 h;    // half size, material
+layout(location = 3) in vec4 r;    // rest position, inner face
+layout(location = 4) in uvec4 c;   // colour, inner colour, flags, fade (float bits)
 uniform mat4 M;
-uniform int base;   // first instance to draw
 out vec3 lpos; out vec3 wpos;
-flat out vec3 ln; flat out int id;
+flat out vec3 ln;
+flat out float iseed; flat out vec4 iq; flat out vec4 ih; flat out vec4 ir; flat out uvec3 ic;
 vec3 rot(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 void main() {
-    Inst I = inst[base + gl_InstanceID];
     int f = gl_VertexID / 6, k = gl_VertexID % 6;
-    vec2 u = vec2(k == 1 || k == 2 || k == 4 ? 1 : -1, k == 2 || k == 4 || k == 5 ? 1 : -1);
+    vec2 u = vec2(k == 1 || k == 2 || k == 4 ? 1.0 : -1.0, k == 2 || k == 4 || k == 5 ? 1.0 : -1.0);
     int ax = f / 2; float s = (f & 1) == 0 ? 1.0 : -1.0;
     vec3 p; p[ax] = s; p[(ax + 1) % 3] = u.x * s; p[(ax + 2) % 3] = u.y;
     ln = vec3(0); ln[ax] = s;
-    float fade = uintBitsToFloat(I.c.w);
-    lpos = p * I.h.xyz;
-    wpos = I.a.xyz + rot(I.q, lpos * fade);
-    id = base + gl_InstanceID;
+    lpos = p * h.xyz;
+    wpos = a.xyz + rot(q, lpos * uintBitsToFloat(c.w));
+    iseed = a.w; iq = q; ih = h; ir = r; ic = c.xyz;
     gl_Position = M * vec4(wpos, 1);
 }
 )";
 
 static const char* BOX_FS = R"(
-struct Inst { vec4 a, q, h, r; uvec4 c; };
-layout(std430, binding = 1) readonly buffer B { Inst inst[]; };
 in vec3 lpos; in vec3 wpos;
-flat in vec3 ln; flat in int id;
+flat in vec3 ln;
+flat in float iseed; flat in vec4 iq; flat in vec4 ih; flat in vec4 ir; flat in uvec3 ic;
 out vec4 o;
 vec3 rot(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 float ln1(float x, float p, float hw) {   // anti-aliased line at every multiple of p
     float d = abs(fract(x / p + 0.5) - 0.5) * p, w = fwidth(x) * 0.8 + 1e-4;
     return mix(1.0 - smoothstep(hw - w, hw + w, d), 2.0 * hw / p, clamp(w / (p * 0.4), 0.0, 1.0));
 }
-vec3 lin(uint c) { vec3 v = unpackUnorm4x8(c).rgb; return v * v; }
+vec3 lin(uint c) { vec3 v = vec3(float(c & 255u), float((c >> 8) & 255u), float((c >> 16) & 255u)) / 255.0; return v * v; }
 void main() {
-    Inst I = inst[id];
-    int mat = int(I.h.w + 0.5), inF = int(I.r.w);
-    vec3 half_ = I.h.xyz, col = lin(I.c.x), rp = lpos + I.r.xyz;
+    int mat = int(ih.w + 0.5), inF = int(ir.w);
+    vec3 half_ = ih.xyz, col = lin(ic.x), rp = lpos + ir.xyz;
     int ax = abs(ln.x) > 0.5 ? 0 : abs(ln.y) > 0.5 ? 1 : 2;
     int face = ax * 2 + (ln[ax] > 0.0 ? 0 : 1);
     vec2 uv = ax == 0 ? rp.zy : ax == 1 ? rp.xz : rp.xy;
@@ -137,10 +140,10 @@ void main() {
     vec3 n = ln, e = half_ - abs(lpos);
     float bev = mat == 9 ? 0.02 : 0.03, minE = 1e3;
     for (int k = 0; k < 3; k++) if (k != ax) { n[k] = sign(lpos[k]) * clamp(1.0 - e[k] / bev, 0.0, 1.0) * 0.8 * detail; minE = min(minE, e[k]); }
-    float grain = noise(uv * 22.0 + I.a.w * 40.0) - 0.5;
+    float grain = noise(uv * 22.0 + iseed * 40.0) - 0.5;
 
     if (inF == face) {                                   // plastered / papered indoor side
-        vec3 w = lin(I.c.y);
+        vec3 w = lin(ic.y);
         float stripe = ax == 1 ? 0.0 : smoothstep(-0.1, 0.1, sin(uv.x * 25.1)) * detail;
         col = w * (0.92 + 0.12 * stripe) * (1.0 + 0.10 * grain);
         n = ln;
@@ -154,7 +157,7 @@ void main() {
         col *= 0.88 + 0.24 * fbm(uv * 0.35);
         n += vec3(0.0, m * 0.0, 0.0);
     } else if (mat == 1 || mat == 8) {                   // stone
-        col *= 0.82 + 0.36 * fbm(uv * 3.1 + I.a.w * 9.0) + 0.2 * grain * detail;
+        col *= 0.82 + 0.36 * fbm(uv * 3.1 + iseed * 9.0) + 0.2 * grain * detail;
         col *= 1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.02, minE)) * detail;
     } else if (mat == 2) {                               // interior wall
         col *= ax == 1 ? 1.0 : 0.94 + 0.1 * smoothstep(-0.1, 0.1, sin(uv.x * 25.1)) * detail;
@@ -162,16 +165,16 @@ void main() {
         col *= 1.0 + 0.1 * grain;
     } else if (mat == 3 || mat == 4 || mat == 7 || mat == 12) {       // timber
         vec2 g = half_.x > half_.z ? uv : uv.yx;
-        if (mat == 4) { float b = ln1(g.y, 0.2, 0.004); float h = hash1(vec2(floor(g.y / 0.2), I.a.w * 50.0)); col *= (0.85 + 0.35 * h) * (1.0 - 0.6 * b); gloss = 0.45; }
-        col *= 1.0 + 0.35 * (noise(vec2(g.x * 3.0, g.y * 60.0) + I.a.w * 31.0) - 0.5) * detail;
+        if (mat == 4) { float b = ln1(g.y, 0.2, 0.004); float h = hash1(vec2(floor(g.y / 0.2), iseed * 50.0)); col *= (0.85 + 0.35 * h) * (1.0 - 0.6 * b); gloss = 0.45; }
+        col *= 1.0 + 0.35 * (noise(vec2(g.x * 3.0, g.y * 60.0) + iseed * 31.0) - 0.5) * detail;
         if (mat == 7 || mat == 12) gloss = 0.4;
     } else if (mat == 5) {                               // roof slates
-        bool alongX = abs(I.q.x) > abs(I.q.z);
-        vec2 t = alongX ? vec2(lpos.x + I.r.x, lpos.z) : vec2(lpos.z + I.r.z, lpos.x);
+        bool alongX = abs(iq.x) > abs(iq.z);
+        vec2 t = alongX ? vec2(lpos.x + ir.x, lpos.z) : vec2(lpos.z + ir.z, lpos.x);
         float edge = alongX ? half_.z : half_.x;
         float v = (t.y + edge) / (2.0 * edge) * 4.0, row = floor(v), u = t.x + 0.14 * mod(row, 2.0);
         if (ax == 1) {
-            float h = hash1(vec2(floor(u / 0.28), row) + I.a.w * 13.0);
+            float h = hash1(vec2(floor(u / 0.28), row) + iseed * 13.0);
             col *= 0.75 + 0.5 * h * detail + 0.25 * (1.0 - detail);
             col *= 1.0 - 0.5 * ln1(u, 0.28, 0.006);
             float d = abs(fract(v + 0.5) - 0.5), w = fwidth(v);
@@ -183,7 +186,7 @@ void main() {
         n = ln;
 #ifdef PANE
         if (minE < 0.045) discard;
-        vec3 N = rot(I.q, ln), V = normalize(cam.xyz - wpos);
+        vec3 N = rot(iq, ln), V = normalize(cam.xyz - wpos);
         float fr = pow(1.0 - max(dot(N, V), 0.0), 5.0);
         o = vec4(lit(wpos, N, vec3(0.0), 0.95, 0.0) * 0.8, 0.07 + 0.5 * fr);   // reflections over a faint tint
         return;
@@ -196,38 +199,35 @@ void main() {
         col *= 1.0 + 0.4 * (noise(vec2(uv.x * 4.0, uv.y * 50.0)) - 0.5);
         float band = 1.0 - smoothstep(0.035, 0.045, minE);
         col = mix(col, vec3(0.75, 0.50, 0.16), band); metal = band * 0.8; gloss = mix(0.4, 0.75, band);
-        if ((I.c.z & 1u) == 1u) emit = vec3(0.10, 0.95, 0.85) * band * (1.2 + 0.8 * sin(misc.x * 3.0));
+        if ((ic.z & 1u) == 1u) emit = vec3(0.10, 0.95, 0.85) * band * (1.2 + 0.8 * sin(misc.x * 3.0));
     } else if (mat == 10) {                              // foliage
-        float f = noise(uv * 9.0 + I.a.w * 20.0) * 0.6 + noise(uv * 23.0) * 0.4;
+        float f = noise(uv * 9.0 + iseed * 20.0) * 0.6 + noise(uv * 23.0) * 0.4;
         col *= 0.45 + 1.1 * f; n += (vec3(hash3(floor(rp * 11.0)), hash3(floor(rp * 11.0) + 5.0), hash3(floor(rp * 11.0) + 9.0)) - 0.5) * 0.9 * detail;
     } else { col *= 1.0 + 0.2 * grain; gloss = 0.5; metal = 0.6; }
 
-    vec3 N = normalize(rot(I.q, normalize(n)));
+    vec3 N = normalize(rot(iq, normalize(n)));
     o = vec4(fog(lit(wpos, N, col, gloss, metal) + emit, wpos), 1);
 }
 )";
 
 // Depth-only pass for windows: the frame casts shadows, the pane lets light through.
 static const char* FRAME_DEPTH_FS = R"(
-struct Inst { vec4 a, q, h, r; uvec4 c; };
-layout(std430, binding = 1) readonly buffer B { Inst inst[]; };
-in vec3 lpos; flat in vec3 ln; flat in int id;
+in vec3 lpos; flat in vec3 ln; flat in vec4 ih;
 void main() {
-    vec3 e = inst[id].h.xyz - abs(lpos) + abs(ln) * 1e3;
+    vec3 e = ih.xyz - abs(lpos) + abs(ln) * 1e3;
     if (min(e.x, min(e.y, e.z)) >= 0.045) discard;
 }
 )";
 
 static const char* MESH_VS = R"(
-struct Vtx { vec4 p, n; };
-layout(std430, binding = 2) readonly buffer Vb { Vtx vtx[]; };
+layout(location = 0) in vec4 p;
+layout(location = 1) in vec4 n;
 uniform mat4 M, model;
 out vec3 wpos; out vec3 nrm; out vec3 lpos;
 void main() {
-    Vtx v = vtx[gl_VertexID];
-    lpos = v.p.xyz;
-    wpos = (model * vec4(v.p.xyz, 1)).xyz;
-    nrm = mat3(model) * v.n.xyz;
+    lpos = p.xyz;
+    wpos = (model * vec4(p.xyz, 1)).xyz;
+    nrm = mat3(model) * n.xyz;
     gl_Position = M * vec4(wpos, 1);
 }
 )";
@@ -308,7 +308,7 @@ void main() {
 
 static const char* AO_FS = R"(
 in vec2 uv; out vec4 o;
-layout(binding = 0) uniform sampler2D depthTex;
+uniform sampler2D depthTex;
 vec3 vpos(vec2 u) {
     float z = proj.w / ((texture(depthTex, u).r * 2.0 - 1.0) + proj.z);   // distance along -z
     return vec3((u * 2.0 - 1.0) / proj.xy * z, -z);
@@ -331,7 +331,7 @@ void main() {
 )";
 static const char* BLUR_FS = R"(
 in vec2 uv; out vec4 o;
-layout(binding = 0) uniform sampler2D tex; layout(binding = 1) uniform sampler2D depthTex;
+uniform sampler2D tex; uniform sampler2D depthTex;
 float z(vec2 u) { return proj.w / ((texture(depthTex, u).r * 2.0 - 1.0) + proj.z); }
 void main() {
     vec2 t = 2.0 / misc.yz; float c = z(uv), s = 0.0, w = 0.0;
@@ -344,21 +344,21 @@ void main() {
 )";
 
 static const char* PART_VS = R"(
-struct Pt { vec4 p, c, m; };   // pos+size, premultiplied colour, rotation / noise / softness / ignore depth
-layout(std430, binding = 3) readonly buffer Pb { Pt pt[]; };
+layout(location = 0) in vec4 ip;   // per instance: position, size
+layout(location = 1) in vec4 icol; // premultiplied colour
+layout(location = 2) in vec4 im;   // rotation, noise, softness, ignore depth
 out vec2 q; flat out vec4 col; flat out vec4 m; out float vz;
 void main() {
-    Pt P = pt[gl_InstanceID];
     vec2 u = vec2[6](vec2(-1), vec2(1, -1), vec2(1), vec2(-1), vec2(1), vec2(-1, 1))[gl_VertexID];
-    float s = sin(P.m.x), c = cos(P.m.x);
-    vec4 v = V * vec4(P.p.xyz, 1);
-    v.xy += u * P.p.w; q = mat2(c, s, -s, c) * u; vz = -v.z; col = P.c; m = P.m;
+    float s = sin(im.x), c = cos(im.x);
+    vec4 v = V * vec4(ip.xyz, 1);
+    v.xy += u * ip.w; q = mat2(c, s, -s, c) * u; vz = -v.z; col = icol; m = im;
     gl_Position = vec4(v.xy * proj.xy, proj.z * v.z + proj.w, -v.z);
 }
 )";
 static const char* PART_FS = R"(
 in vec2 q; flat in vec4 col; flat in vec4 m; in float vz; out vec4 o;
-layout(binding = 0) uniform sampler2D depthTex;
+uniform sampler2D depthTex;
 void main() {
     float r = length(q), a = 1.0 - smoothstep(0.0, 1.0, r);
     if (m.y > 0.0) a *= smoothstep(0.15, 0.85, fbm(q * 1.7 + m.x * 13.0) + 0.35 * (1.0 - r));
@@ -374,16 +374,16 @@ void main() {
 )";
 
 static const char* DOWN_FS = R"(
-in vec2 uv; out vec4 o; layout(binding = 0) uniform sampler2D tex; uniform vec4 k;  // texel, first
+in vec2 uv; out vec4 o; uniform sampler2D tex; uniform vec4 k;  // texel, first
 vec3 g(vec2 d) { vec3 c = min(texture(tex, uv + d * k.xy).rgb, vec3(40)); if (k.z > 0.5) { float l = max(c.r, max(c.g, c.b)); c *= smoothstep(1.6, 4.0, l) / (1.0 + l * 0.06); } return c; }
 void main() { o = vec4((g(vec2(0)) * 4.0 + g(vec2(-1, -1)) + g(vec2(1, -1)) + g(vec2(-1, 1)) + g(vec2(1, 1)) + 2.0 * (g(vec2(2, 0)) + g(vec2(-2, 0)) + g(vec2(0, 2)) + g(vec2(0, -2)))) / 16.0, 1); }
 )";
 static const char* UP_FS = R"(
-in vec2 uv; out vec4 o; layout(binding = 0) uniform sampler2D tex; uniform vec4 k;
+in vec2 uv; out vec4 o; uniform sampler2D tex; uniform vec4 k;
 void main() { vec3 s = vec3(0); for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) s += texture(tex, uv + vec2(x, y) * k.xy).rgb * (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0); o = vec4(s / 16.0, 1); }
 )";
 static const char* POST_FS = R"(
-in vec2 uv; out vec4 o; layout(binding = 0) uniform sampler2D tex; layout(binding = 1) uniform sampler2D bloom; uniform vec4 k;  // flash, dim
+in vec2 uv; out vec4 o; uniform sampler2D tex; uniform sampler2D bloom; uniform vec4 k;  // flash, dim
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 void main() {
     vec3 c = texture(tex, uv).rgb + texture(bloom, uv).rgb * 0.20;
@@ -396,21 +396,21 @@ void main() {
 )";
 
 static const char* HUD_VS = R"(
-struct Hv { vec4 a, c; };   // xy uv, colour ; packed mode in following element
-struct Hq { vec4 pos, uv, col, m; };  // rects: xy wh, uv0 uv1, colour, mode / params
-layout(std430, binding = 4) readonly buffer Hb { Hq hq[]; };
+layout(location = 0) in vec4 ip;   // per instance: x y w h
+layout(location = 1) in vec4 iuv;  // uv0, uv1
+layout(location = 2) in vec4 icol;
+layout(location = 3) in vec4 im;   // mode, parameters
 out vec2 uv; out vec2 q; flat out vec4 col; flat out vec4 m;
 void main() {
-    Hq H = hq[gl_InstanceID];
     vec2 u = vec2[6](vec2(0), vec2(1, 0), vec2(1), vec2(0), vec2(1), vec2(0, 1))[gl_VertexID];
-    vec2 p = H.pos.xy + u * H.pos.zw;
-    uv = mix(H.uv.xy, H.uv.zw, u); q = u * 2.0 - 1.0; col = H.col; m = H.m;
+    vec2 p = ip.xy + u * ip.zw;
+    uv = mix(iuv.xy, iuv.zw, u); q = u * 2.0 - 1.0; col = icol; m = im;
     gl_Position = vec4(p / misc.yz * vec2(2, -2) + vec2(-1, 1), 0, 1);
 }
 )";
 static const char* HUD_FS = R"(
 in vec2 uv; in vec2 q; flat in vec4 col; flat in vec4 m; out vec4 o;
-layout(binding = 0) uniform sampler2D font;
+uniform sampler2D font;
 void main() {
     float a = 1.0;
     if (m.x == 1.0) { a = texture(font, uv).r; }

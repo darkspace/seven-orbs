@@ -1,4 +1,4 @@
-# Mansion Breaker. Needs clang, an OpenGL 4.6 driver and SDL2. On Windows, use the MSYS2 CLANG64 terminal (see README).
+# Mansion Breaker. Needs clang, an OpenGL 3.3 driver and SDL2. On Windows, use the MSYS2 CLANG64 terminal (see README).
 # Clang by default; "make clean && make CXX=g++" uses GCC. (Plain ?= would not work: make predefines CXX.)
 ifeq ($(origin CXX),default)
 CXX      := clang++
@@ -33,10 +33,24 @@ build/physics_test$(EXE): tests/physics_test.cpp build/physics.o build/mansion.o
 test: build/physics_test$(EXE)
 	@seq 1 4 | xargs -P 2 -I{} sh -c './build/physics_test {} > build/seed{}.txt; r=$$?; cat build/seed{}.txt; exit $$r'
 
+# Browser version: one self-contained page, build/web/index.html. Needs the Emscripten SDK (see README).
+EMCXX    ?= $(firstword $(shell command -v em++) $(HOME)/emsdk/upstream/emscripten/em++)
+WEBFLAGS := -std=c++20 -O3 -msimd128 -ffast-math -fno-finite-math-only -Wall -Wextra -sUSE_SDL=2 -MMD -MP
+WEBLINK  := -O3 -sUSE_SDL=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH -sINITIAL_MEMORY=128MB -sSTACK_SIZE=2MB \
+            -sSINGLE_FILE -sENVIRONMENT=web --shell-file web/shell.html
+WEBOBJ   := $(SRC:%=build/web/%.o)
+web: build/web/index.html
+build/web/index.html: $(WEBOBJ) web/shell.html
+	$(EMCXX) $(WEBOBJ) -o $@ $(WEBLINK)
+build/web/%.o: src/%.cpp
+	@mkdir -p build/web
+	$(EMCXX) $(WEBFLAGS) -c $< -o $@
+build/web/render.o: assets/font.bin
+
 run: mansion$(EXE)
 	./mansion$(EXE)
 
 clean:
 	rm -rf build mansion mansion.exe
-.PHONY: run test clean
--include $(OBJ:.o=.d)
+.PHONY: run test web clean
+-include $(OBJ:.o=.d) $(WEBOBJ:.o=.d)

@@ -125,7 +125,11 @@ private:
     std::vector<Contact> C;
     std::vector<Pair> pairs;
     std::vector<Manifold> manifolds;
+#ifdef __EMSCRIPTEN__
+    Pool pool{0};  // browser threads need special web server headers, so everything runs on one
+#else
     Pool pool{3};
+#endif
     std::vector<Cached> cacheOld, cacheNew;
     std::vector<Slot> table;
     std::vector<float> hitJ;       // per-piece accumulated impulse this step

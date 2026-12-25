@@ -1,7 +1,13 @@
 #include "render.h"
+#include <cstddef>
 #include <cstdio>
+#include <cstring>
 #include "shaders.h"
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten/html5.h>
+bool loadGL(void* (*)(const char*)) { return true; }
+#else
 #define X(n, N) PFNGL##N##PROC gl##n = nullptr;
 GL_LIST(X)
 #undef X
@@ -12,10 +18,14 @@ bool loadGL(void* (*get)(const char*)) {
 #undef X
     return ok;
 }
+#endif
 
 // The font atlas is compiled straight into the executable. #embed needs clang 19 or GCC 15.
 #ifdef __clang__
 #pragma clang diagnostic ignored "-Wc23-extensions"
+#if __has_warning("-Wc++26-extensions")
+#pragma clang diagnostic ignored "-Wc++26-extensions"
+#endif
 #endif
 alignas(16) static const unsigned char fontBlob[] = {
 #embed "../assets/font.bin"
@@ -38,7 +48,7 @@ Renderer::Prog Renderer::build(const char* name, std::vector<const char*> vs, st
     for (int i = 0; i < 2; i++) {
         auto& src = i ? fs : vs;
         if (src.empty()) continue;
-        src.insert(src.begin(), COMMON);
+        src.insert(src.begin(), {es ? HEAD_ES : HEAD_GL, COMMON});
         GLuint sh = glCreateShader(i ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
         glShaderSource(sh, (GLsizei)src.size(), src.data(), nullptr);
         glCompileShader(sh);
@@ -56,29 +66,65 @@ Renderer::Prog Renderer::build(const char* name, std::vector<const char*> vs, st
     p.color = glGetUniformLocation(p.id, "color");
     p.extra = glGetUniformLocation(p.id, "extra");
     p.k = glGetUniformLocation(p.id, "k");
-    p.base = glGetUniformLocation(p.id, "base");
+    // Texture units and the frame block have fixed places.
+    GLuint block = glGetUniformBlockIndex(p.id, "Frame");
+    if (block != GL_INVALID_INDEX) glUniformBlockBinding(p.id, block, 0);
+    glUseProgram(p.id);
+    const std::pair<const char*, int> units[] = {{"shadowTex", 0}, {"skyTex", 1}, {"aoTex", 2}, {"tex", 0}, {"depthTex", 1}, {"bloom", 1}, {"font", 0}};
+    for (auto [n, unit] : units) { GLint l = glGetUniformLocation(p.id, n); if (l >= 0) glUniform1i(l, unit); }
     return p;
 }
 
-GLuint Renderer::tex(int w, int h, GLenum fmt, GLenum filter, int samples) {
+static void bind(int unit, GLuint t) {
+    glActiveTexture(GL_TEXTURE0 + (GLenum)unit);
+    glBindTexture(GL_TEXTURE_2D, t);
+}
+// The new texture is left bound to unit 0.
+GLuint Renderer::tex(int w, int h, GLenum fmt, GLenum filter) {
     GLuint t;
-    glCreateTextures(samples ? GL_TEXTURE_2D_MULTISAMPLE : GL_TEXTURE_2D, 1, &t);
-    if (samples) { glTextureStorage2DMultisample(t, samples, fmt, w, h, 1); return t; }
-    glTextureStorage2D(t, 1, fmt, w, h);
-    glTextureParameteri(t, GL_TEXTURE_MIN_FILTER, (GLint)filter);
-    glTextureParameteri(t, GL_TEXTURE_MAG_FILTER, (GLint)filter);
-    glTextureParameteri(t, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTextureParameteri(t, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenTextures(1, &t);
+    bind(0, t);
+    GLenum f = GL_RGBA, type = GL_UNSIGNED_BYTE;
+    if (fmt == GL_R8) f = GL_RED;
+    if (fmt == GL_R11F_G11F_B10F) { f = GL_RGB; type = GL_FLOAT; }
+    if (fmt == GL_DEPTH_COMPONENT32F) { f = GL_DEPTH_COMPONENT; type = GL_FLOAT; }
+    if (fmt == GL_DEPTH_COMPONENT16) { f = GL_DEPTH_COMPONENT; type = GL_UNSIGNED_SHORT; }
+    glTexImage2D(GL_TEXTURE_2D, 0, (GLint)fmt, w, h, 0, f, type, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, (GLint)filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, (GLint)filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     return t;
 }
-GLuint Renderer::fbo(GLuint color, GLuint depth) {
+GLuint Renderer::rbo(int w, int h, GLenum fmt) {
+    GLuint b;
+    glGenRenderbuffers(1, &b);
+    glBindRenderbuffer(GL_RENDERBUFFER, b);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, fmt, w, h);
+    return b;
+}
+GLuint Renderer::fbo(GLuint color, GLuint depth, bool renderbuffers) {
     GLuint f;
-    glCreateFramebuffers(1, &f);
-    if (color) glNamedFramebufferTexture(f, GL_COLOR_ATTACHMENT0, color, 0);
-    else glNamedFramebufferDrawBuffer(f, GL_NONE);
-    if (depth) glNamedFramebufferTexture(f, GL_DEPTH_ATTACHMENT, depth, 0);
-    if (glCheckNamedFramebufferStatus(f, GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) { fprintf(stderr, "incomplete framebuffer\n"); ok = false; }
+    glGenFramebuffers(1, &f);
+    glBindFramebuffer(GL_FRAMEBUFFER, f);
+    auto attach = [&](GLenum at, GLuint id) {
+        if (!id) return;
+        if (renderbuffers) glFramebufferRenderbuffer(GL_FRAMEBUFFER, at, GL_RENDERBUFFER, id);
+        else glFramebufferTexture2D(GL_FRAMEBUFFER, at, GL_TEXTURE_2D, id, 0);
+    };
+    attach(GL_COLOR_ATTACHMENT0, color);
+    attach(GL_DEPTH_ATTACHMENT, depth);
+    if (!color) { GLenum none = GL_NONE; glDrawBuffers(1, &none); glReadBuffer(GL_NONE); }
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) { fprintf(stderr, "incomplete framebuffer\n"); ok = false; }
     return f;
+}
+// Points attributes 0..n-1 (vec4 each) at the bound array buffer.
+static void vec4Attribs(int n, int stride, size_t offset, int divisor) {
+    for (int i = 0; i < n; i++) {
+        glEnableVertexAttribArray((GLuint)i);
+        glVertexAttribPointer((GLuint)i, 4, GL_FLOAT, 0, stride, (const void*)(offset + (size_t)i * 16));
+        glVertexAttribDivisor((GLuint)i, (GLuint)divisor);
+    }
 }
 
 // Revolve a (z, radius) profile around the z axis.
@@ -112,13 +158,40 @@ static std::vector<float> lathe(const std::vector<std::pair<float, float>>& pr, 
 
 bool Renderer::init(void* (*get)(const char*)) {
     if (!loadGL(get)) return false;
-    fprintf(stderr, "GPU: %s\n", (const char*)glGetString(GL_RENDERER));
-    glCreateVertexArrays(1, &vao);
-    glBindVertexArray(vao);
-    glCreateBuffers(1, &ubo);
-    glCreateBuffers(1, &sbBox);
-    glCreateBuffers(1, &sbPart);
-    glCreateBuffers(1, &sbHud);
+    const char* version = (const char*)glGetString(GL_VERSION);
+    es = strstr(version, "OpenGL ES") != nullptr;
+    fprintf(stderr, "GPU: %s, %s\n", (const char*)glGetString(GL_RENDERER), version);
+#ifdef __EMSCRIPTEN__
+    auto ctx = emscripten_webgl_get_current_context();
+    if (!emscripten_webgl_enable_extension(ctx, "EXT_color_buffer_float")) { fprintf(stderr, "This browser cannot render to floating-point images.\n"); return false; }
+    gpuTimer = emscripten_webgl_enable_extension(ctx, "EXT_disjoint_timer_query_webgl2");
+    GLint most = 0;
+    glGetInternalformativ(GL_RENDERBUFFER, GL_R11F_G11F_B10F, GL_SAMPLES, 1, &most);
+#else
+    gpuTimer = !es;
+    if (es) {
+        GLint n = 0;
+        glGetIntegerv(GL_NUM_EXTENSIONS, &n);
+        for (int i = 0; i < n; i++) if (!strcmp((const char*)glGetStringi(GL_EXTENSIONS, (GLuint)i), "GL_EXT_disjoint_timer_query")) gpuTimer = true;
+    }
+    GLint most = 0;
+    glGetIntegerv(GL_MAX_SAMPLES, &most);
+#endif
+    samples = std::min(4, (int)most);
+
+    glGenVertexArrays(1, &vaoNone);
+    glGenVertexArrays(1, &vaoBox);
+    glGenBuffers(1, &ubo);
+    glGenBuffers(1, &vbBox);
+    auto instanced = [](GLuint& vao, GLuint& vb, int vecs) {
+        glGenVertexArrays(1, &vao);
+        glGenBuffers(1, &vb);
+        glBindVertexArray(vao);
+        glBindBuffer(GL_ARRAY_BUFFER, vb);
+        vec4Attribs(vecs, vecs * 16, 0, 1);
+    };
+    instanced(vaoPart, vbPart, 3);
+    instanced(vaoHud, vbHud, 4);
 
     pBox = build("box", {BOX_VS}, {LIGHTING, BOX_FS});
     pBoxD = build("box depth", {BOX_VS}, {"void main() {}"});
@@ -145,15 +218,19 @@ bool Renderer::init(void* (*get)(const char*)) {
         lathe({{-1.02f, 0}, {-0.98f, 0.10f}, {-0.86f, 0.11f}, {-0.80f, 0.20f}, {-0.70f, 0.34f}, {-0.62f, 0.40f}, {-0.50f, 0.40f}, {-0.48f, 0.37f}, {0.30f, 0.35f}, {0.32f, 0.39f},
                {0.40f, 0.39f}, {0.42f, 0.33f}, {1.50f, 0.27f}, {1.54f, 0.32f}, {1.66f, 0.36f}, {1.78f, 0.36f}, {1.80f, 0.25f}, {1.30f, 0.24f}, {1.30f, 0}}, 32, false),
     };
-    glCreateBuffers(MESH_COUNT, meshBuf);
+    glGenBuffers(MESH_COUNT, vbMesh);
+    glGenVertexArrays(MESH_COUNT, vaoMesh);
     for (int i = 0; i < MESH_COUNT; i++) {
         meshCount[i] = (int)m[i].size() / 8;
-        glNamedBufferData(meshBuf[i], (GLsizeiptr)(m[i].size() * 4), m[i].data(), GL_STATIC_DRAW);
+        glBindVertexArray(vaoMesh[i]);
+        glBindBuffer(GL_ARRAY_BUFFER, vbMesh[i]);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(m[i].size() * 4), m[i].data(), GL_STATIC_DRAW);
+        vec4Attribs(2, 32, 0, 0);
     }
 
     auto depthMap = [&](int n, GLenum fmt) {
         GLuint t = tex(n, n, fmt, GL_LINEAR);
-        glTextureParameteri(t, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
         return t;
     };
     tShadow = depthMap(SHADOW, GL_DEPTH_COMPONENT32F);
@@ -163,14 +240,15 @@ bool Renderer::init(void* (*get)(const char*)) {
 
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glCreateTextures(GL_TEXTURE_2D, 1, &tFont);
-    glTextureStorage2D(tFont, 5, GL_R8, 1024, 1024);
-    glTextureSubImage2D(tFont, 0, 0, 0, 1024, 1024, GL_RED, GL_UNSIGNED_BYTE, fontBlob + 2 * sizeof(FontFace));
-    glGenerateTextureMipmap(tFont);
-    glTextureParameteri(tFont, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-    glTextureParameteri(tFont, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glGenTextures(1, &tFont);
+    bind(0, tFont);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 4);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, 1024, 1024, 0, GL_RED, GL_UNSIGNED_BYTE, fontBlob + 2 * sizeof(FontFace));
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 
-    glCreateQueries(GL_TIME_ELAPSED, 4, query);
+    if (gpuTimer) glGenQueries(4, query);
     glEnable(GL_CULL_FACE);
     glEnable(GL_DEPTH_TEST);
     sunDir = norm(V3(-0.62f, 0.50f, 0.66f));
@@ -190,8 +268,9 @@ void Renderer::resize(int w, int h) {
 // (Re)create everything that depends on the render size.
 void Renderer::targets() {
     if (rW) {
-        GLuint t[] = {tDepth, tAO, tAO2, tMS, tMSD, tHDR}, f[] = {fDepth, fAO, fAO2, fMS, fHDR};
-        glDeleteTextures(6, t);
+        GLuint t[] = {tDepth, tAO, tAO2, tHDR}, rb[] = {rMS, rMSD}, f[] = {fDepth, fAO, fAO2, fMS, fHDR};
+        glDeleteTextures(4, t);
+        glDeleteRenderbuffers(2, rb);
         glDeleteFramebuffers(5, f);
         glDeleteTextures(NB, tB);
         glDeleteFramebuffers(NB, fB);
@@ -207,9 +286,9 @@ void Renderer::targets() {
     fAO = fbo(tAO, 0);
     tAO2 = tex(rW / 2, rH / 2, GL_R8, GL_LINEAR);
     fAO2 = fbo(tAO2, 0);
-    tMS = tex(rW, rH, GL_R11F_G11F_B10F, 0, 4);
-    tMSD = tex(rW, rH, GL_DEPTH_COMPONENT32F, 0, 4);
-    fMS = fbo(tMS, tMSD);
+    rMS = rbo(rW, rH, GL_R11F_G11F_B10F);
+    rMSD = rbo(rW, rH, GL_DEPTH_COMPONENT32F);
+    fMS = fbo(rMS, rMSD, true);
     // A multisample resolve needs matching formats.
     tHDR = tex(rW, rH, GL_R11F_G11F_B10F, GL_LINEAR);
     fHDR = fbo(tHDR, 0);
@@ -231,13 +310,21 @@ void Renderer::pollTimer() {
         glGetQueryObjectuiv(query[qTail & 3], GL_QUERY_RESULT, &ns);
         qTail++;
         float ms = (float)ns * 1e-6f;
+        if (ms <= 0 || ms > 500) continue;  // the timer was interrupted
         gpuMs = gpuMs <= 0 || settle > 40 ? ms : mixf(gpuMs, ms, 0.06f);
+    }
+    if (!gpuTimer) {
+        // Guess from the frame time: only trust it when frames are late and the processor is not the reason.
+        float busy = std::max(frameMs - cpuMs, 0.0f);
+        slow = mixf(slow, frameMs > 20 && busy > 14 ? busy : 11.0f, 0.06f);
+        gpuMs = slow;
     }
     if (settle > 0) { settle--; return; }
     if (!autoScale || gpuMs <= 0) return;
     float want = clampf(scale * std::sqrt(11.0f / gpuMs), 0.45f, 1.0f);
     if (want < scale * 0.93f || (want > scale * 1.15f) || (want == 1.0f && scale > 0.93f && scale < 1.0f && gpuMs < 9.0f)) {
         scale = want;
+        slow = 11;
         targets();
     }
 }
@@ -246,7 +333,14 @@ void Renderer::boxes(const Prog& p, const M4& M, int first, int count) {
     if (count <= 0) return;
     glUseProgram(p.id);
     glUniformMatrix4fv(p.M, 1, 0, M.m);
-    glUniform1i(p.base, first);
+    // Neither OpenGL 3.3 nor WebGL 2 can start at a given instance, so the attributes start there instead.
+    size_t at = (size_t)first * sizeof(BoxInst);
+    glBindVertexArray(vaoBox);
+    glBindBuffer(GL_ARRAY_BUFFER, vbBox);
+    vec4Attribs(4, sizeof(BoxInst), at, 1);
+    glEnableVertexAttribArray(4);
+    glVertexAttribIPointer(4, 4, GL_UNSIGNED_INT, sizeof(BoxInst), (const void*)(at + offsetof(BoxInst, color)));
+    glVertexAttribDivisor(4, 1);
     glDrawArraysInstanced(GL_TRIANGLES, 0, 36, count);
 }
 
@@ -256,6 +350,7 @@ void Renderer::geometry(const Scene& s, const M4& M, bool ground, bool shade) {
         const Prog& g = shade ? pGround : pGroundD;
         glUseProgram(g.id);
         glUniformMatrix4fv(g.M, 1, 0, M.m);
+        glBindVertexArray(vaoNone);
         glDrawArrays(GL_TRIANGLES, 0, 6);
     }
     int solid = (int)s.boxes.size() - s.windows;
@@ -269,7 +364,7 @@ void Renderer::geometry(const Scene& s, const M4& M, bool ground, bool shade) {
             glUniform4f(mesh.color, m.color.x, m.color.y, m.color.z, m.gloss);
             glUniform4f(mesh.extra, m.emit.x, m.emit.y, m.emit.z, m.metal);
         }
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, meshBuf[m.mesh]);
+        glBindVertexArray(vaoMesh[m.mesh]);
         glDrawArrays(GL_TRIANGLES, 0, meshCount[m.mesh]);
     }
 }
@@ -278,6 +373,7 @@ void Renderer::fullscreen(const Prog& p, GLuint target, int w, int h) {
     glBindFramebuffer(GL_FRAMEBUFFER, target);
     glViewport(0, 0, w, h);
     glUseProgram(p.id);
+    glBindVertexArray(vaoNone);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
@@ -293,7 +389,7 @@ bool Renderer::project(const V3& p, float& x, float& y) const {
 void Renderer::draw(const Scene& s, bool toScreen) {
     // ---- per-frame data
     pollTimer();
-    bool timing = qHead - qTail < 4;
+    bool timing = gpuTimer && qHead - qTail < 4;
     if (timing) glBeginQuery(GL_TIME_ELAPSED, query[qHead & 3]);
     FrameUBO u{};
     M4 P = perspective(s.cam.fov, (float)W / H, 0.08f, 700);
@@ -311,10 +407,10 @@ void Renderer::draw(const Scene& s, bool toScreen) {
     set(u.misc, V3(s.time, (float)rW, (float)rH), (float)nl);
     set(u.proj, V3(P.m[0], P.m[5], P.m[10]), P.m[14]);
     for (int i = 0; i < nl; i++) { set(u.lp[i], s.lights[i].pos, s.lights[i].radius); set(u.lc[i], s.lights[i].color, s.lights[i].soft); }
-    glNamedBufferData(ubo, sizeof u, &u, GL_STREAM_DRAW);
     glBindBufferBase(GL_UNIFORM_BUFFER, 0, ubo);
-    glNamedBufferData(sbBox, (GLsizeiptr)(std::max<size_t>(1, s.boxes.size()) * sizeof(BoxInst)), s.boxes.empty() ? nullptr : s.boxes.data(), GL_STREAM_DRAW);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, sbBox);
+    glBufferData(GL_UNIFORM_BUFFER, sizeof u, &u, GL_STREAM_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, vbBox);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(std::max<size_t>(1, s.boxes.size()) * sizeof(BoxInst)), s.boxes.empty() ? nullptr : s.boxes.data(), GL_STREAM_DRAW);
 
     // ---- depth-only passes: sun, straight down, camera
     glEnable(GL_DEPTH_TEST);
@@ -339,10 +435,9 @@ void Renderer::draw(const Scene& s, bool toScreen) {
 
     // ---- ambient occlusion
     glDisable(GL_DEPTH_TEST);
-    glBindTextureUnit(0, tDepth);
+    bind(1, tDepth);
     fullscreen(pAO, fAO, rW / 2, rH / 2);
-    glBindTextureUnit(0, tAO);
-    glBindTextureUnit(1, tDepth);
+    bind(0, tAO);
     fullscreen(pBlur, fAO2, rW / 2, rH / 2);
 
     // ---- main pass, 4x MSAA
@@ -350,12 +445,13 @@ void Renderer::draw(const Scene& s, bool toScreen) {
     glBindFramebuffer(GL_FRAMEBUFFER, fMS);
     glViewport(0, 0, rW, rH);
     glClear(GL_DEPTH_BUFFER_BIT);
-    glBindTextureUnit(0, tShadow);
-    glBindTextureUnit(1, tSky);
-    glBindTextureUnit(2, tAO2);
+    bind(0, tShadow);
+    bind(1, tSky);
+    bind(2, tAO2);
     geometry(s, u.VP, true, true);
     glDepthFunc(GL_LEQUAL);
     glUseProgram(pSky.id);
+    glBindVertexArray(vaoNone);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     // Clear panes go over everything solid, including the sky.
     glEnable(GL_BLEND);
@@ -364,17 +460,20 @@ void Renderer::draw(const Scene& s, bool toScreen) {
     boxes(pPane, u.VP, (int)s.boxes.size() - s.windows, s.windows);
     glDepthMask(1);
     glDisable(GL_BLEND);
-    glBlitNamedFramebuffer(fMS, fHDR, 0, 0, rW, rH, 0, 0, rW, rH, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fMS);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fHDR);
+    glBlitFramebuffer(0, 0, rW, rH, 0, 0, rW, rH, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     glDisable(GL_DEPTH_TEST);
 
     // ---- particles
     if (!s.parts.empty()) {
-        glNamedBufferData(sbPart, (GLsizeiptr)(s.parts.size() * sizeof(PartInst)), s.parts.data(), GL_STREAM_DRAW);
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, sbPart);
+        glBindVertexArray(vaoPart);
+        glBindBuffer(GL_ARRAY_BUFFER, vbPart);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(s.parts.size() * sizeof(PartInst)), s.parts.data(), GL_STREAM_DRAW);
         glEnable(GL_BLEND);
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         glBindFramebuffer(GL_FRAMEBUFFER, fHDR);
-        glBindTextureUnit(0, tDepth);
+        bind(1, tDepth);
         glUseProgram(pPart.id);
         glDrawArraysInstanced(GL_TRIANGLES, 0, 6, (GLsizei)s.parts.size());
         glDisable(GL_BLEND);
@@ -382,7 +481,7 @@ void Renderer::draw(const Scene& s, bool toScreen) {
 
     // ---- bloom
     for (int i = 0; i < NB; i++) {
-        glBindTextureUnit(0, i ? tB[i - 1] : tHDR);
+        bind(0, i ? tB[i - 1] : tHDR);
         glUseProgram(pDown.id);
         glUniform4f(pDown.k, 1.0f / (i ? bw[i - 1] : rW), 1.0f / (i ? bh[i - 1] : rH), i ? 0.0f : 1.0f, 0);
         fullscreen(pDown, fB[i], bw[i], bh[i]);
@@ -390,7 +489,7 @@ void Renderer::draw(const Scene& s, bool toScreen) {
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE);
     for (int i = NB - 1; i > 0; i--) {
-        glBindTextureUnit(0, tB[i]);
+        bind(0, tB[i]);
         glUseProgram(pUp.id);
         glUniform4f(pUp.k, 1.0f / bw[i], 1.0f / bh[i], 0, 0);
         fullscreen(pUp, fB[i - 1], bw[i - 1], bh[i - 1]);
@@ -399,20 +498,21 @@ void Renderer::draw(const Scene& s, bool toScreen) {
 
     // ---- tone map and HUD
     GLuint out = toScreen ? 0 : fOut;
-    glBindTextureUnit(0, tHDR);
-    glBindTextureUnit(1, tB[0]);
+    bind(0, tHDR);
+    bind(1, tB[0]);
     glUseProgram(pPost.id);
     glUniform4f(pPost.k, s.flash, s.dim, 0, 0);
     fullscreen(pPost, out, W, H);
     if (!s.hud.empty()) {
         set(u.misc, V3(s.time, (float)W, (float)H), 0);  // the HUD is always drawn at full resolution
-        glNamedBufferData(ubo, sizeof u, &u, GL_STREAM_DRAW);
-        glNamedBufferData(sbHud, (GLsizeiptr)(s.hud.size() * sizeof(HudQuad)), s.hud.data(), GL_STREAM_DRAW);
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, sbHud);
+        glBufferData(GL_UNIFORM_BUFFER, sizeof u, &u, GL_STREAM_DRAW);
+        glBindVertexArray(vaoHud);
+        glBindBuffer(GL_ARRAY_BUFFER, vbHud);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(s.hud.size() * sizeof(HudQuad)), s.hud.data(), GL_STREAM_DRAW);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glDisable(GL_CULL_FACE);
-        glBindTextureUnit(0, tFont);
+        bind(0, tFont);
         glUseProgram(pHud.id);
         glDrawArraysInstanced(GL_TRIANGLES, 0, 6, (GLsizei)s.hud.size());
         glEnable(GL_CULL_FACE);
@@ -422,9 +522,11 @@ void Renderer::draw(const Scene& s, bool toScreen) {
 }
 
 void Renderer::readback(std::vector<unsigned char>& rgb) {
-    rgb.resize((size_t)W * H * 3);
+    std::vector<unsigned char> px((size_t)W * H * 4);
     glBindFramebuffer(GL_FRAMEBUFFER, fOut);
-    glReadPixels(0, 0, W, H, GL_RGB, GL_UNSIGNED_BYTE, rgb.data());
+    glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    rgb.resize((size_t)W * H * 3);
+    for (size_t i = 0; i < (size_t)W * H; i++) memcpy(&rgb[i * 3], &px[i * 4], 3);
 }
 
 // ---------------------------------------------------------------- HUD

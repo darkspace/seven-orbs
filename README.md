@@ -1,13 +1,13 @@
 # Mansion Breaker
 
 Walk through a mansion with a cannon on your shoulder and knock it down to find the seven orbs hidden inside.
-C++20 and OpenGL 4.6, with its own destruction physics. No game engine.
+C++20 and OpenGL, with its own destruction physics. No game engine. Runs on Linux, on Windows and in a web browser.
 
 ## Run
 
     make run
 
-Needs clang 19 or newer, an OpenGL 4.6 driver and SDL2.
+Needs clang 19 or newer, an OpenGL 3.3 driver and SDL2.
 GCC 15 works too: `make clean && make CXX=g++`.
 
 **Linux** (Mint, Ubuntu): `sudo apt install make clang libsdl2-dev`
@@ -24,6 +24,15 @@ To build from PowerShell or a script instead, in this folder:
 `mansion.exe` needs DLLs from `C:\msys64\clang64\bin`, so double-clicking it only works if that folder is on
 your PATH or the DLLs are copied next to it (`ldd mansion.exe` lists them).
 The build is tuned to the computer it is made on. To share it: `make clean && make ARCH=x86-64-v3`.
+
+**Web browser**: install the [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html) (built with 7.0.5) in `~/emsdk`,
+or anywhere if `em++` is on your PATH, then:
+
+    make web
+
+This makes one self-contained page, `build/web/index.html`. Double-click it, or put it on any web host.
+It needs a desktop browser with WebGL 2 and a mouse and keyboard or gamepad. `index.html?seed=42` picks a mansion.
+Physics runs on one thread there, so very large collapses are slower than in the native game.
 
 Options: `--windowed`, `--size 1600x900`, `--seed 42` (same seed, same mansion).
 
@@ -65,7 +74,11 @@ Your rank depends on how many shots you needed: S up to 14, A up to 24, B up to 
 | `src/main.cpp` | Game rules, cannon, effects, HUD, input |
 | `src/render.cpp`, `src/shaders.h` | Renderer and GLSL |
 | `src/audio.cpp` | Synthesised sound effects |
-| `src/gl_load.h` | The OpenGL functions loaded from the driver at startup |
+| `src/gl_load.h` | The OpenGL functions the renderer uses |
+| `web/shell.html` | The page around the browser version |
+
+All three platforms share one renderer, so it only uses what desktop OpenGL 3.3 and WebGL 2 have in common.
+`./mansion --gles` runs it natively at the browser's OpenGL level, which is the quickest way to check a change.
 
 Easy things to tune: `kMat` at the top of `physics.cpp` (how tough each material is),
 the constants at the top of `main.cpp` (ball speed, orb count, shells), and `Gen::build()`

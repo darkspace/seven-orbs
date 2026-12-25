@@ -1,4 +1,4 @@
-// OpenGL 4.6 renderer: instanced boxes, shadow map, ambient occlusion, particles, bloom, HUD.
+// OpenGL 3.3 / WebGL 2 renderer: instanced boxes, shadow map, ambient occlusion, particles, bloom, HUD.
 #pragma once
 #include <string>
 #include <vector>
@@ -53,13 +53,16 @@ struct Renderer {
     float scale = 1;         // rW / W, adjusted from measured GPU time when autoScale is on
     bool autoScale = true;
     float gpuMs = 0;
+    bool gpuTimer = false;   // false if the driver or browser has no GPU timers
+    float frameMs = 0, cpuMs = 0;  // set by the caller; used for scaling when there is no GPU timer
     V3 sunDir;
 
 private:
-    struct Prog { GLuint id = 0; GLint M = -1, model = -1, color = -1, extra = -1, k = -1, base = -1; };
+    struct Prog { GLuint id = 0; GLint M = -1, model = -1, color = -1, extra = -1, k = -1; };
     Prog build(const char* name, std::vector<const char*> vs, std::vector<const char*> fs);
-    GLuint tex(int w, int h, GLenum fmt, GLenum filter, int samples = 0);
-    GLuint fbo(GLuint color, GLuint depth);
+    GLuint tex(int w, int h, GLenum fmt, GLenum filter);
+    GLuint rbo(int w, int h, GLenum fmt);
+    GLuint fbo(GLuint color, GLuint depth, bool renderbuffers = false);
     void targets();
     void pollTimer();
     void boxes(const Prog& p, const M4& M, int first, int count);
@@ -67,15 +70,18 @@ private:
     void fullscreen(const Prog& p, GLuint target, int w, int h);
 
     Prog pBox, pBoxD, pFrame, pFrameD, pPane, pMesh, pMeshD, pGround, pGroundD, pSky, pAO, pBlur, pPart, pDown, pUp, pPost, pHud;
-    GLuint vao = 0, ubo = 0, sbBox = 0, sbPart = 0, sbHud = 0, meshBuf[MESH_COUNT] = {};
+    GLuint vaoNone = 0, vaoBox = 0, vaoPart = 0, vaoHud = 0, vaoMesh[MESH_COUNT] = {};
+    GLuint ubo = 0, vbBox = 0, vbPart = 0, vbHud = 0, vbMesh[MESH_COUNT] = {};
     int meshCount[MESH_COUNT] = {};
     GLuint tShadow = 0, fShadow = 0, tSky = 0, fSky = 0, tFont = 0;
-    GLuint tDepth = 0, fDepth = 0, tAO = 0, fAO = 0, tAO2 = 0, fAO2 = 0, tMS = 0, tMSD = 0, fMS = 0, tHDR = 0, fHDR = 0, tOut = 0, fOut = 0;
+    GLuint tDepth = 0, fDepth = 0, tAO = 0, fAO = 0, tAO2 = 0, fAO2 = 0, rMS = 0, rMSD = 0, fMS = 0, tHDR = 0, fHDR = 0, tOut = 0, fOut = 0;
     static const int NB = 6;
     GLuint tB[NB] = {}, fB[NB] = {};
     int bw[NB] = {}, bh[NB] = {};
     GLuint query[4] = {};
-    int qHead = 0, qTail = 0, settle = 0;
+    int qHead = 0, qTail = 0, settle = 0, samples = 4;
+    float slow = 11;
+    bool es = false;  // OpenGL ES or WebGL
     M4 lastVP;
     bool ok = true;
 };
