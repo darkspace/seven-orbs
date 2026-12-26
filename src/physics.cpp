@@ -3,20 +3,24 @@
 #include <queue>
 
 const MatInfo kMat[M_COUNT] = {
-    /* BRICK   */ {1700, 4200, 9, 2.0f, true, 0.65f},
-    /* STONE   */ {2100, 7500, 12, 2.0f, true, 0.70f},
-    /* PLASTER */ {900, 2200, 6, 2.0f, true, 0.60f},
-    /* WOOD    */ {650, 2600, 6, 3.0f, true, 0.55f},
-    /* FLOOR   */ {750, 3000, 6, 3.5f, true, 0.55f},
-    /* ROOF    */ {900, 1500, 5, 2.5f, true, 0.55f},
-    /* GLASS   */ {900, 60, 0, 1.0f, false, 0.4f},
-    /* FURN    */ {450, 700, 3, 2.0f, false, 0.5f},
-    /* COLUMN  */ {1900, 6000, 10, 2.0f, true, 0.65f},
-    /* CHEST   */ {500, 900, 3, 2.0f, false, 0.5f},
-    /* LEAF    */ {60, 150, 1, 4.0f, true, 0.8f},
-    /* IRON    */ {7800, 1e9f, 99, 0.0f, false, 0.4f},
-    /* STAIR   */ {650, 30000, 14, 2.5f, false, 0.6f},  // balls chip it, shells still break it
+    /* BRICK   */ {1700, 4200, 9, 2.0f, true, 0.65f, 0.85f},
+    /* STONE   */ {2100, 7500, 12, 2.0f, true, 0.70f, 0.95f},
+    /* PLASTER */ {900, 2200, 6, 2.0f, true, 0.60f, 0.35f},
+    /* WOOD    */ {650, 2600, 6, 3.0f, true, 0.55f, 0.70f},
+    /* FLOOR   */ {750, 3000, 6, 3.5f, true, 0.55f, 0.75f},
+    /* ROOF    */ {900, 1500, 5, 2.5f, true, 0.55f, 0.30f},
+    /* GLASS   */ {900, 60, 0, 1.0f, false, 0.4f, 0.00f},
+    /* FURN    */ {450, 700, 3, 2.0f, false, 0.5f, 0.50f},
+    /* COLUMN  */ {1900, 6000, 10, 2.0f, true, 0.65f, 0.95f},
+    /* CHEST   */ {500, 900, 3, 2.0f, false, 0.5f, 0.50f},
+    /* LEAF    */ {60, 150, 1, 4.0f, true, 0.8f, 0.40f},
+    /* IRON    */ {7800, 1e9f, 99, 0.0f, false, 0.4f, 1.00f},
+    /* STAIR   */ {650, 30000, 14, 2.5f, false, 0.6f, 0.80f},  // balls chip it, shells still break it
 };
+
+// How hard the cannon hits: the weight of a ball, what it knocks loose, how fast rubble flies and the size
+// of a shell's blast. 1 = the original cannon. Aim and flight are not affected.
+static const float IMPACT = 0.3f;
 
 static const float GRAV = 9.81f;
 static const float SHRINK = 0.01f;  // collision boxes are slightly smaller than drawn, so freed neighbours don't jam
@@ -268,13 +272,16 @@ void World::shatter(int id, const V3& v, float spread) {
 }
 
 void World::clusterize(std::vector<int>& ids, int minSize, int maxSize, const V3& v, const V3& w, const V3& about) {
-    // Group touching pieces into chunks with a randomised flood fill.
+    // Group touching pieces into chunks with a randomised flood fill that follows strong bonds:
+    // stone and brick come away in slabs, plaster and roof tiles crumble.
     int st = ++stampId;
     for (int id : ids) stamp[id] = st;  // stamp == st : still ungrouped
     std::vector<int> group;
     for (int seed : ids) {
         if (stamp[seed] != st) continue;
-        int want = minSize + (maxSize > minSize ? rng.i(maxSize - minSize + 1) : 0);
+        float bond = kMat[P[seed].mat].bond;
+        int lo = std::max(1, (int)(minSize * 1.2f * bond)), hi = std::max(lo, (int)std::lround(maxSize * 1.2f * bond));
+        int want = lo + (hi > lo ? rng.i(hi - lo + 1) : 0);
         group.assign(1, seed);
         stamp[seed] = 0;
         for (size_t h = 0; h < group.size() && (int)group.size() < want; h++) {
@@ -283,7 +290,7 @@ void World::clusterize(std::vector<int>& ids, int minSize, int maxSize, const V3
             for (int e = 0; e < p.adjCount && (int)group.size() < want; e++) {
                 int q = edges[p.adjStart + e].to;
                 if (stamp[q] != st || P[q].mat == M_GLASS) continue;
-                if (rng.f() < 0.25f) continue;
+                if (rng.f() > std::min(kMat[p.mat].bond, kMat[P[q].mat].bond)) continue;
                 stamp[q] = 0;
                 group.push_back(q);
             }
@@ -614,7 +621,7 @@ int World::fireBall(const V3& p, const V3& v, float r, int kind) {
     P[id].sphere = true;
     P[id].frag = true;
     P[id].life = 12;
-    P[id].mass = kind == 2 ? 420.0f : 900.0f;
+    P[id].mass = (kind == 2 ? 420.0f : 900.0f) * IMPACT;
     refresh(P[id]);
     int bi = makeBody({id}, v, V3());
     B[bi].ball = kind;
@@ -641,7 +648,7 @@ void World::sweepBall(int bi, float dt) {
             for (int id : hits) if (P[id].mat != M_GLASS && P[id].mat != M_LEAF) solid = true;
             if (solid) {
                 killBody(bi);
-                explode(p, 3.4f, 15);
+                explode(p, 3.4f * std::cbrt(IMPACT), 15 * IMPACT);
                 return;
             }
         }
@@ -662,12 +669,12 @@ void World::sweepBall(int bi, float dt) {
             float mass = q.mass, power = clampf(sp / 50, 0, 1.2f);
             Mat mat = q.mat;
             int as = q.adjStart, ac = q.adjCount;
-            shatter(id, v * 0.32f, 1.5f + 2 * power);
+            shatter(id, v * (0.32f * IMPACT), 1.5f + 2 * power * IMPACT);
             if (mat != M_GLASS)
                 for (int e = 0; e < ac; e++) {
                     int o = edges[as + e].to;
-                    if (P[o].body == 0 && rng.f() < 0.45f * power / (0.6f + kMat[P[o].mat].tough / 8000))
-                        detach(o, v * rng.r(0.08f, 0.22f) + rng.dir() * 1.2f, rng.dir() * 2.5f);
+                    if (P[o].body == 0 && rng.f() < 0.45f * IMPACT * power / (0.6f + kMat[P[o].mat].tough / 8000))
+                        detach(o, v * (IMPACT * rng.r(0.08f, 0.22f)) + rng.dir() * 1.2f, rng.dir() * 2.5f);
                 }
             if (mat == M_STAIR) {  // stairs soak up the hit; the spent ball is lightened so it does not then drop through the floor
                 Body& b = B[bi];
@@ -987,7 +994,10 @@ void World::step(float dt) {
             Body& b = B[bi];
             if (b.ball) continue;
             float dv = J * b.invM;
-            if (dv > 2.8f) {
+            float bond = 0;
+            for (int q : b.pieces) bond += kMat[P[q].mat].bond;
+            bond /= (float)b.pieces.size();
+            if (dv > (b.pieces.size() > 1 ? 1.5f + 4 * bond : 2.8f)) {
                 events.push_back({EV_THUD, p.pos, J, p.mat, b.v});
                 int n = (int)b.pieces.size();
                 if (n > 1) splitBody(bi, std::max(1, n / 2));

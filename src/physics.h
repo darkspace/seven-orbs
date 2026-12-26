@@ -22,6 +22,7 @@ struct MatInfo {
     float span;        // how far (m) it can cantilever sideways from its support
     bool structural;   // may hold up structural neighbours
     float mu;          // friction
+    float bond;        // 0..1: how well a falling chunk of it holds together
 };
 extern const MatInfo kMat[M_COUNT];
 

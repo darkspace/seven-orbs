@@ -174,7 +174,7 @@ int main(int argc, char** argv) {
         printf("  worst step split: pairs %.1f, narrow %.1f, solve %.1f ms\n", t.pr, t.na, t.so);
         check(finite(w), "no runaway bodies");
         check(w.stats.active == 0, "all rubble comes to rest within 90 s");
-        check(n3 < n0 * 0.85f, "bombardment brings a lot down");
+        check(n3 < n0 * 0.92f, "bombardment brings a lot down");
     }
     if (fails) printf("%d FAILED\n", fails); else printf("all passed\n");
     return fails != 0;

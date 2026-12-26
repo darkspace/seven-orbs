@@ -80,7 +80,7 @@ Your rank depends on how many shots you needed: S up to 14, A up to 24, B up to 
 All three platforms share one renderer, so it only uses what desktop OpenGL 3.3 and WebGL 2 have in common.
 `./mansion --gles` runs it natively at the browser's OpenGL level, which is the quickest way to check a change.
 
-Easy things to tune: `kMat` at the top of `physics.cpp` (how tough each material is),
+Easy things to tune: `kMat` at the top of `physics.cpp` (how tough each material is and how well its chunks hold together), `IMPACT` just below it (how hard the cannon hits),
 the constants at the top of `main.cpp` (ball speed, orb count, shells), and `Gen::build()`
 in `mansion.cpp` (the floor plan).
 
