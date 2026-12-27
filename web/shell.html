@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mansion Breaker</title>
+<title>Seven Orbs</title>
 <style>
   html, body { margin: 0; height: 100%; background: #14101a; overflow: hidden; }
   #canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; outline: none; }
@@ -21,7 +21,7 @@
   const fail = (text) => { note.hidden = false; note.textContent = text; };
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('webglcontextlost', () => fail('The graphics driver reset.\nReload the page to play again.'));
-  // Options go in the address: index.html?structure=ship&seed=42 is the same as ./mansion --structure ship --seed 42
+  // Options go in the address: index.html?structure=ship&seed=42 is the same as ./seven-orbs --structure ship --seed 42
   const args = [];
   for (const [key, value] of new URLSearchParams(location.search)) if (['structure', 'seed', 'bench'].includes(key)) args.push('--' + key, value);
   var Module = {

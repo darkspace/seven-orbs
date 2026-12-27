@@ -1,4 +1,4 @@
-// Mansion Breaker: knock a mansion, lighthouse or pirate ship down with a cannon to find the orbs hidden inside.
+// Seven Orbs: knock a mansion, lighthouse or pirate ship down with a cannon to find the orbs hidden inside.
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -490,8 +490,8 @@ struct Game {
         V3 ink(0.05f, 0.03f, 0.06f);
         if (state == TITLE) {
             Renderer::band(s, cx - 620 * u, 40 * u, 1240 * u, 190 * u, ink, 0.45f);
-            R.text(s, cx, 58 * u, 84 * u, "Mansion Breaker", CREAM, 1, 0.5f, 1);
-            R.text(s, cx, 170 * u, 25 * u, "Seven orbs are hidden inside. Break it open to find them.", GOLD, 1, 0.5f);
+            R.text(s, cx, 58 * u, 84 * u, "Seven Orbs", CREAM, 1, 0.5f, 1);
+            R.text(s, cx, 170 * u, 25 * u, "They are hidden inside. Break it open to find them.", GOLD, 1, 0.5f);
             optY = H - 282 * u; optH = 58 * u; optW = 290 * u;
             for (int i = 0; i < KINDS; i++) {
                 bool on = i == kind;
@@ -796,7 +796,7 @@ int main(int argc, char** argv) {
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
     uint32_t wf = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | (cap || padTest || bench > 0 ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN) | (cap || windowed ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
-    static SDL_Window* win = SDL_CreateWindow("Mansion Breaker", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, winW, winH, wf);
+    static SDL_Window* win = SDL_CreateWindow("Seven Orbs", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, winW, winH, wf);
     if (!win || !SDL_GL_CreateContext(win)) { fprintf(stderr, "Could not create an OpenGL 3.3 window: %s\n", SDL_GetError()); return 1; }
     static Renderer R;
     if (!R.init(SDL_GL_GetProcAddress)) return 1;

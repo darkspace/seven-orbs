@@ -1,4 +1,4 @@
-# Mansion Breaker. Needs clang, an OpenGL 3.3 driver and SDL2. On Windows, use the MSYS2 CLANG64 terminal (see README).
+# Seven Orbs. Needs clang, an OpenGL 3.3 driver and SDL2. On Windows, use the MSYS2 CLANG64 terminal (see README).
 # Clang by default; "make clean && make CXX=g++" uses GCC. (Plain ?= would not work: make predefines CXX.)
 ifeq ($(origin CXX),default)
 CXX      := clang++
@@ -18,7 +18,7 @@ SDL_LIBS   := $(filter-out -mwindows,$(shell sdl2-config --libs))
 SRC      := main physics site mansion lighthouse ship render audio
 OBJ      := $(SRC:%=build/%.o)
 
-mansion$(EXE): $(OBJ)
+seven-orbs$(EXE): $(OBJ)
 	$(CXX) $^ -o $@ $(THREADS) $(SDL_LIBS)
 
 build/%.o: src/%.cpp
@@ -47,10 +47,10 @@ build/web/%.o: src/%.cpp
 	$(EMCXX) $(WEBFLAGS) -c $< -o $@
 build/web/render.o: assets/font.bin
 
-run: mansion$(EXE)
-	./mansion$(EXE)
+run: seven-orbs$(EXE)
+	./seven-orbs$(EXE)
 
 clean:
-	rm -rf build mansion mansion.exe
+	rm -rf build seven-orbs seven-orbs.exe
 .PHONY: run test web clean
 -include $(OBJ:.o=.d) $(WEBOBJ:.o=.d)

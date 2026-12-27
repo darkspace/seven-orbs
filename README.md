@@ -1,4 +1,4 @@
-# Mansion Breaker
+# Seven Orbs
 
 Walk through a mansion with a cannon on your shoulder and knock it down to find the seven orbs hidden inside.
 There is also a lighthouse with a keeper's cottage, and a pirate ship in dry dock: choose on the title screen.
@@ -22,8 +22,8 @@ To build from PowerShell or a script instead, in this folder:
 
     $env:MSYSTEM="CLANG64"; $env:CHERE_INVOKING="1"; C:\msys64\usr\bin\bash.exe -lc "make run"
 
-`mansion.exe` needs DLLs from `C:\msys64\clang64\bin`, so double-clicking it only works if that folder is on
-your PATH or the DLLs are copied next to it (`ldd mansion.exe` lists them).
+`seven-orbs.exe` needs DLLs from `C:\msys64\clang64\bin`, so double-clicking it only works if that folder is on
+your PATH or the DLLs are copied next to it (`ldd seven-orbs.exe` lists them).
 The build is tuned to the computer it is made on. To share it: `make clean && make ARCH=x86-64-v3`.
 
 **Web browser**: install the [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html) (built with 7.0.5) in `~/emsdk`,
@@ -86,7 +86,7 @@ fourth breaks it, and a shell counts as two. Shoot away what it hangs from and i
 | `web/shell.html` | The page around the browser version |
 
 All three platforms share one renderer, so it only uses what desktop OpenGL 3.3 and WebGL 2 have in common.
-`./mansion --gles` runs it natively at the browser's OpenGL level, which is the quickest way to check a change.
+`./seven-orbs --gles` runs it natively at the browser's OpenGL level, which is the quickest way to check a change.
 
 Easy things to tune: `kMat` at the top of `physics.cpp` (how tough each material is and how well its chunks hold together), `IMPACT` just below it (how hard the cannon hits), `Bell::HITS` in `physics.h`,
 the constants at the top of `main.cpp` (ball speed, orb count, shells), and `build()`
@@ -95,8 +95,8 @@ in each structure's file (the floor plan). A new structure needs a file like `li
 ## Tests
 
     make test                                # physics, four seeds of every structure
-    ./mansion --capture DIR --seed 1         # plays a full game in a hidden window, saves screenshots; add --structure
-    ./mansion --padtest                      # gamepad controls, using a virtual gamepad
-    ./mansion --bench 7 --size 2880x1800     # frame rate while firing constantly
+    ./seven-orbs --capture DIR --seed 1      # plays a full game in a hidden window, saves screenshots; add --structure
+    ./seven-orbs --padtest                   # gamepad controls, using a virtual gamepad
+    ./seven-orbs --bench 7 --size 2880x1800  # frame rate while firing constantly
 
 The font atlas is baked from DejaVu Sans and DejaVu Serif by `tools/bake_font.py`.
