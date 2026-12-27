@@ -15,7 +15,7 @@ CXXFLAGS += -std=c++20 -ffast-math -fno-finite-math-only -Wall -Wextra $(THREADS
 SDL_CFLAGS := $(shell sdl2-config --cflags)
 # -mwindows would hide everything the program prints
 SDL_LIBS   := $(filter-out -mwindows,$(shell sdl2-config --libs))
-SRC      := main physics mansion render audio
+SRC      := main physics site mansion lighthouse ship render audio
 OBJ      := $(SRC:%=build/%.o)
 
 mansion$(EXE): $(OBJ)
@@ -26,7 +26,7 @@ build/%.o: src/%.cpp
 	$(CXX) $(CXXFLAGS) $(SDL_CFLAGS) -c $< -o $@
 build/render.o: assets/font.bin
 
-build/physics_test$(EXE): tests/physics_test.cpp build/physics.o build/mansion.o
+build/physics_test$(EXE): tests/physics_test.cpp build/physics.o build/site.o build/mansion.o build/lighthouse.o build/ship.o
 	$(CXX) $(CXXFLAGS) $^ -o $@
 
 # Four seeds, two at a time.

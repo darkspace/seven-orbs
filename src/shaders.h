@@ -202,6 +202,11 @@ void main() {
     } else if (mat == 10) {                              // foliage
         float f = noise(uv * 9.0 + iseed * 20.0) * 0.6 + noise(uv * 23.0) * 0.4;
         col *= 0.45 + 1.1 * f; n += (vec3(hash3(floor(rp * 11.0)), hash3(floor(rp * 11.0) + 5.0), hash3(floor(rp * 11.0) + 9.0)) - 0.5) * 0.9 * detail;
+    } else if (mat == 14) {                              // sailcloth, sewn in strips
+        col *= (0.90 + 0.16 * fbm(rp.xy * 1.3 + rp.z)) * (1.0 - 0.25 * ln1(luv.x, 0.45, 0.008) * detail) * (1.0 + 0.12 * grain * detail);
+        n = ln; gloss = 0.05;
+    } else if (mat == 13) {                              // bronze
+        col *= 0.85 + 0.3 * fbm(rp.xy * 6.0 + rp.z * 4.0); gloss = 0.62; metal = 0.75;
     } else { col *= 1.0 + 0.2 * grain; gloss = 0.5; metal = 0.6; }
 
     vec3 N = normalize(rot(iq, normalize(n)));

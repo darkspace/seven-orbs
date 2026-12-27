@@ -16,6 +16,8 @@ const MatInfo kMat[M_COUNT] = {
     /* LEAF    */ {60, 150, 1, 4.0f, true, 0.8f, 0.40f},
     /* IRON    */ {7800, 1e9f, 99, 0.0f, false, 0.4f, 1.00f},
     /* STAIR   */ {650, 30000, 14, 2.5f, false, 0.6f, 0.80f},  // balls chip it, shells still break it
+    /* BELL    */ {4000, 30000, 20, 1.0f, false, 0.4f, 1.00f},  // see Bell for how it breaks
+    /* SAIL    */ {90, 150, 1, 6.0f, false, 0.8f, 0.60f},
 };
 
 // How hard the cannon hits: the weight of a ball, what it knocks loose, how fast rubble flies and the size
@@ -33,7 +35,7 @@ static double nowMs() {
 World::World() { clear(); }
 
 void World::clear() {
-    P.clear(); edges.clear(); events.clear(); freeBodies.clear(); freePieces.clear(); active.clear();
+    P.clear(); edges.clear(); events.clear(); bells.clear(); freeBodies.clear(); freePieces.clear(); active.clear();
     B.assign(1, Body());  // body 0 = the standing structure
     grid.assign(GX * GY * GZ, {});
     dynHead.assign(GX * GY * GZ, -1);
@@ -218,7 +220,7 @@ void World::release(int id) {
     wakeRegion(p.mn - V3(0.06f), p.mx + V3(0.06f));
 }
 void World::detach(int id, const V3& v, const V3& w) {
-    if (P[id].body != 0) return;
+    if (P[id].body != 0 || shielded(id)) return;
     release(id);
     if (P[id].mat == M_GLASS) { shatter(id, v, 1); return; }
     makeBody({id}, v, w);
@@ -226,7 +228,7 @@ void World::detach(int id, const V3& v, const V3& w) {
 
 // Break one piece into smaller boxes. Works on attached pieces and on single-piece bodies.
 void World::shatter(int id, const V3& v, float spread) {
-    if (P[id].body < 0) return;
+    if (P[id].body < 0 || isBell(id) || shielded(id)) return;
     if (P[id].body == 0) release(id);
     else {
         int bi = P[id].body;
@@ -284,12 +286,16 @@ void World::clusterize(std::vector<int>& ids, int minSize, int maxSize, const V3
         int want = lo + (hi > lo ? rng.i(hi - lo + 1) : 0);
         group.assign(1, seed);
         stamp[seed] = 0;
+        if (isBell(seed)) {  // a bell always stays whole
+            for (int q : bells[P[seed].bell].pieces) if (stamp[q] == st) { stamp[q] = 0; group.push_back(q); }
+            want = 0;
+        }
         for (size_t h = 0; h < group.size() && (int)group.size() < want; h++) {
             const Piece& p = P[group[h]];
             if (!kMat[p.mat].structural && maxSize > 6) continue;
             for (int e = 0; e < p.adjCount && (int)group.size() < want; e++) {
                 int q = edges[p.adjStart + e].to;
-                if (stamp[q] != st || P[q].mat == M_GLASS) continue;
+                if (stamp[q] != st || P[q].mat == M_GLASS || isBell(q)) continue;
                 if (rng.f() > std::min(kMat[p.mat].bond, kMat[P[q].mat].bond)) continue;
                 stamp[q] = 0;
                 group.push_back(q);
@@ -592,7 +598,7 @@ void World::solveStructure(bool calibrate) {
     for (int i = 0; i < n; i++) {
         if (P[i].body != 0) continue;
         if (cost[i] > 1e8f) fall.push_back(i);
-        else if (load[i] > P[i].cap) crush.push_back(i);
+        else if (load[i] > P[i].cap && !shielded(i)) crush.push_back(i);
     }
     // Overloaded pieces fail a few at a time so a collapse spreads rather than happening at once.
     std::sort(crush.begin(), crush.end(), [&](int a, int b) { return load[a] / P[a].cap > load[b] / P[b].cap; });
@@ -612,6 +618,40 @@ void World::solveStructure(bool calibrate) {
     stats.attached = attachedCount - (int)fall.size() - (int)crush.size();
     dirty = !fall.empty() || !crush.empty();
     stats.msStruct = nowMs() - t0;
+}
+
+// ---------------------------------------------------------------- bells
+
+void World::addBell(const std::vector<int>& metal, const std::vector<int>& inside) {
+    int8_t k = (int8_t)bells.size();
+    bells.push_back({metal});
+    for (int id : metal) P[id].bell = k;
+    for (int id : inside) P[id].bell = k;
+}
+
+// The grid only holds pieces that are standing or at rest, so a bell on the move has to be looked at separately.
+template <class F> void World::movingBells(F f) {
+    for (const Bell& b : bells)
+        if (b.hits > 0 && !P[b.pieces[0]].inGrid) for (int id : b.pieces) f(id);
+}
+
+void World::strikeBell(int k, int damage, const V3& at) {
+    Bell& bell = bells[k];
+    if (bell.quiet > 0 || bell.hits <= 0) return;
+    bell.quiet = 0.2f;
+    bell.hits = std::max(0, bell.hits - damage);
+    events.push_back({EV_BELL, at, (float)bell.hits, M_BELL, V3()});
+    for (int id : bell.pieces) {  // darker with every blow
+        uint32_t c = P[id].color;
+        for (int i = 0; i < damage; i++) c = 0xff000000u | ((c >> 1 & 0x7f7f7f) + (c >> 2 & 0x3f3f3f));
+        P[id].color = c;
+    }
+    if (bell.hits > 0) return;
+    for (Piece& p : P) if (p.bell == k) p.bell = -1;
+    dirty = true;
+    int body = P[bell.pieces[0]].body;
+    if (body > 0) { wake(body); splitBody(body, 1); }
+    for (int id : bell.pieces) shatter(id, rng.dir() * 1.5f, 2);
 }
 
 // ---------------------------------------------------------------- cannon effects
@@ -643,9 +683,25 @@ void World::sweepBall(int bi, float dt) {
             float s;
             if (!P[id].sphere && sphereBox(p, r + 0.02f, P[id], nn, s, pt)) hits.push_back(id);
         });
+        movingBells([&](int id) {
+            V3 nn, pt;
+            float s;
+            if (sphereBox(p, r + 0.02f, P[id], nn, s, pt)) hits.push_back(id);
+        });
+        if (B[bi].ball == 1)
+            for (int id : hits) if (isBell(id)) {
+                V3 n, pt, v = B[bi].v;
+                float s;
+                sphereBox(p, r + 0.02f, P[id], n, s, pt);
+                int o = P[id].body;
+                if (o > 0) { wake(o); B[o].v += v * (B[bi].mass / (B[bi].mass + B[o].mass)); }
+                B[bi].v = (v - n * (1.4f * std::min(0.0f, dot(v, n)))) * 0.7f;  // bounce off
+                strikeBell(P[id].bell, 1, pt);
+                return;
+            }
         if (B[bi].ball == 2 && (!hits.empty() || p.y < r)) {
             bool solid = p.y < r;
-            for (int id : hits) if (P[id].mat != M_GLASS && P[id].mat != M_LEAF) solid = true;
+            for (int id : hits) if (P[id].mat != M_GLASS && P[id].mat != M_LEAF && P[id].mat != M_SAIL) solid = true;
             if (solid) {
                 killBody(bi);
                 explode(p, 3.4f * std::cbrt(IMPACT), 15 * IMPACT);
@@ -701,8 +757,11 @@ void World::explode(const V3& p, float R, float power) {
         float d = len(l - c);
         if (d < R) near.push_back({id, d});
     });
+    movingBells([&](int id) { float d = std::max(0.0f, len(P[id].pos - p) - 0.2f); if (d < R) near.push_back({id, d}); });
+    // A bell takes the blast as a whole, and protects what is inside it.
+    for (auto [id, d] : near) if (d < R * 0.5f && isBell(id)) strikeBell(P[id].bell, 2, P[id].pos);
     for (auto [id, d] : near) {
-        if (P[id].body < 0) continue;
+        if (P[id].body < 0 || shielded(id)) continue;
         if (P[id].body > 0) { wake(P[id].body); continue; }
         float k = 1 - d / R;
         V3 dir = norm(P[id].pos - p + V3(0, 0.4f, 0));
@@ -778,6 +837,7 @@ void World::addManifold(int pa, int pb, const Manifold& m, float dt) {
 void World::step(float dt) {
     double t0 = nowMs();
     events.clear();
+    for (Bell& b : bells) b.quiet = std::max(0.0f, b.quiet - dt);
 
     if (structWait > 0) structWait--;
     if (dirty && structWait == 0) { solveStructure(false); structWait = 5; }
@@ -994,6 +1054,10 @@ void World::step(float dt) {
             Body& b = B[bi];
             if (b.ball) continue;
             float dv = J * b.invM;
+            if (isBell(id)) {  // a fallen bell clangs, and a long drop costs it a hit
+                if (dv > 1.5f && bells[p.bell].quiet <= 0) strikeBell(p.bell, dv > 9 ? 1 : 0, p.pos);
+                continue;
+            }
             float bond = 0;
             for (int q : b.pieces) bond += kMat[P[q].mat].bond;
             bond /= (float)b.pieces.size();

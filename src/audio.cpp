@@ -52,6 +52,8 @@ bool Audio::init() {
       for (float f : {261.6f, 329.6f, 392.0f, 523.25f}) bell(b, 1.15f, f, 0.3f); }
     { auto& b = make(S_PING, 1.4f); bell(b, 0, 880, 0.22f); bell(b, 0.12f, 1318.5f, 0.18f); }
     { auto& b = make(S_CLICK, 0.08f); burst(b, 0, 0.004f, 5000, 0.8f); tone(b, 0, 900, 700, 0.01f, 0.4f); }
+    { auto& b = make(S_BELL, 4.5f); burst(b, 0, 0.012f, 6000, 0.7f);  // a big bell: hum, strike note and clashing overtones
+      float a = 0.30f, d = 1.1f; for (float f : {146.8f, 293.7f, 349.2f, 440.0f, 587.3f, 881.0f, 1210.0f}) { tone(b, 0, f, f, d, a); d *= 0.72f; a *= 0.85f; } }
 
     voices.reserve(64);
     SDL_AudioSpec want;

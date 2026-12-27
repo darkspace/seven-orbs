@@ -1,7 +1,8 @@
 // Headless checks for the destruction physics: build, stability, damage, settling, timing.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
-#include "../src/mansion.h"
+#include "../src/site.h"
 
 static int fails = 0;
 static void check(bool ok, const char* what) {
@@ -46,7 +47,7 @@ static bool route(World& w, const char* name, V3 start, const std::vector<Stop>&
             w.step(1 / 60.0f);
         }
         for (int k = 0; k < 20; k++) { w.walk(p, V3(), false, 1 / 60.0f); w.step(1 / 60.0f); }
-        bool ok = i < 600 && p.pos.y > s.y - 0.12f && p.pos.y < s.y + 0.5f;  // may be standing on a door it knocked flat
+        bool ok = i < 600 && p.pos.y > s.y - 0.12f && p.pos.y < s.y + 0.9f;  // may be standing on a door it knocked down
         if (s.what || !ok) { std::string t = std::string(name) + ": " + (s.what ? s.what : "waypoint"); check(ok, t.c_str()); }
         if (!ok) { printf("    wanted %.2f %.2f %.2f, at %.2f %.2f %.2f\n", s.x, s.y, s.z, p.pos.x, p.pos.y, p.pos.z); return false; }
     }
@@ -54,8 +55,8 @@ static bool route(World& w, const char* name, V3 start, const std::vector<Stop>&
 }
 static void walkTest(uint32_t seed) {
     World w;
-    Mansion m;
-    buildMansion(w, m, seed, 7);
+    Site m;
+    buildSite(w, m, MANSION, seed, 7);
     route(w, "house", {0, 0, 20}, {{0, 7, 1.2f, "climbs the porch"}, {0, 3, 1.2f, "enters the front door"}, {-5, 2.5f, 1.2f, "west room"},
           {-9.5f, 2.6f, 1.2f, "west wing"}, {-5, 2.5f, 1.2f, nullptr}, {0, 1.5f, 1.2f, "back to the hall"}, {0, -4.35f, 4.9f, "climbs the stairs"},
           {2, -4.35f, 4.9f, nullptr}, {2, 2.5f, 4.9f, "upstairs hall"}, {5, 2.5f, 4.9f, "bedroom"}, {9.5f, 2.6f, 4.9f, "east wing upstairs"}});
@@ -99,8 +100,8 @@ static void stairTest(uint32_t seed) {
     };
     for (const Shot& t : shots) {
         World w;
-        Mansion m;
-        buildMansion(w, m, seed, 7);
+        Site m;
+        buildSite(w, m, MANSION, seed, 7);
         int n0 = stairsLeft(w);
         w.fireBall(t.from, norm(t.to - t.from) * 52, 0.24f, 1);
         for (int i = 0; i < 1500; i++) w.step(1 / 60.0f);  // long enough for fragments to clear
@@ -109,8 +110,8 @@ static void stairTest(uint32_t seed) {
         route(w, t.name, t.start, t.path, true);
     }
     World w;
-    Mansion m;
-    buildMansion(w, m, seed, 7);
+    Site m;
+    buildSite(w, m, MANSION, seed, 7);
     int n0 = stairsLeft(w);
     for (int k = 0; k < 2; k++) {
         w.fireBall({0, 2.6f, 1}, norm(V3(0, 2.2f, -2.5f) - V3(0, 2.6f, 1)) * 52, 0.24f, 2);
@@ -118,6 +119,97 @@ static void stairTest(uint32_t seed) {
     }
     printf("  two shells: %d stair blocks lost\n", n0 - stairsLeft(w));
     check(n0 - stairsLeft(w) > 25, "shells still destroy stairs");
+}
+
+static void lighthouseTest(uint32_t seed) {
+    World w;
+    Site m;
+    buildSite(w, m, LIGHTHOUSE, seed, 7);
+    check(w.unsupportedAtBuild == 0, "every piece is supported");
+    // One turn of 16 treads per storey, starting at sector 2; see lighthouse.cpp.
+    std::vector<Stop> up{{-6, 4.6f, 0.9f, "climbs the plinth"}, {-6, 2.3f, 0.9f, "enters the tower"}}, down;
+    const char* names[] = {"reaches the first landing", "reaches the second landing", "reaches the top landing", "reaches the lamp room"};
+    for (int s = 0; s < 4; s++)
+        for (int k = 0; k < 16; k++) {
+            float y = 0.9f + 3.6f * s + 0.225f * (k + 1), a = (2 + k) * 6.2831853f / 16, r = 3.3f - 0.05f * (y - 0.9f) - 0.66f;
+            up.push_back({-6 + std::sin(a) * r, std::cos(a) * r, y, k == 15 ? names[s] : nullptr});
+        }
+    down.assign(up.begin() + 2, up.end() - 1);
+    std::reverse(down.begin(), down.end());
+    for (Stop& s : down) s.what = nullptr;
+    down.back().what = "comes all the way down";
+    up.push_back({-6 + 1.7f * std::sin(1.17f), 1.7f * std::cos(1.17f), 15.3f, nullptr});
+    up.push_back({-4.3f, 0, 15.3f, nullptr});
+    up.push_back({-2.6f, 0, 15.3f, "goes out to the gallery"});
+    for (int k = 5; k < 16; k++) { float a = k * 6.2831853f / 16; up.push_back({-6 + std::sin(a) * 3.35f, std::cos(a) * 3.35f, 15.3f, k == 15 ? "walks round the gallery" : nullptr}); }
+    route(w, "lighthouse", {-6, 0, 12}, up);
+    route(w, "lighthouse", {up[65].x, 15.35f, up[65].z}, down);
+    route(w, "cottage", {5.4f, 0, 9}, {{5.4f, 2, 1.2f, "enters"}, {8, 0.2f, 1.2f, "bedroom"}, {5.4f, 1.6f, 1.2f, nullptr}, {3.15f, 1.7f, 1.2f, nullptr},
+          {3.15f, -2.5f, 4.9f, "goes up to the loft"}, {4.6f, -2.0f, 4.9f, nullptr}, {8, -0.4f, 4.9f, "walks about the loft"}}, true);
+    check(attachedCount(w) > w.origPieces - 60, "walking alone does not damage it");
+}
+static void shipTest(uint32_t seed) {
+    World w;
+    Site m;
+    buildSite(w, m, SHIP, seed, 7);
+    check(w.unsupportedAtBuild == 0, "every piece is supported");
+    route(w, "ship", {-14, 0, 5.6f}, {{-2.8f, 5.6f, 7, "climbs the scaffold"}, {-2.8f, 2.5f, 7, "steps aboard"}, {-5.6f, 2.1f, 7, nullptr}, {-9.3f, 2.1f, 9.8f, "climbs to the quarterdeck"},
+          {-10.2f, 0.9f, 9.8f, nullptr}, {-12.0f, 0, 9.8f, nullptr}, {-13.6f, 0, 9.8f, "enters the captain's cabin"}, {-12.0f, 0, 9.8f, nullptr}, {-10.2f, -0.9f, 9.8f, nullptr},
+          {-9.4f, -1.4f, 9.8f, nullptr}, {-9.75f, -2.1f, 10.15f, nullptr}, {-13.2f, -2.1f, 12.6f, "climbs to the poop deck"}});
+    route(w, "bow", {-1, 7, 0.9f}, {{1, -2.1f, 7, nullptr}, {4.6f, -2.1f, 7, nullptr}, {8.6f, -2.1f, 9.8f, "climbs to the forecastle"}});
+    route(w, "cabins", {-6, 7, 0}, {{-10.2f, 0, 7, "enters the officers' cabin"}, {-6, 0, 7, nullptr}, {1, 1.3f, 7, nullptr}, {5.4f, 1.1f, 7, nullptr}, {7, 0, 7, nullptr}, {9.5f, 0, 7, "enters the forecastle"}});
+    route(w, "below", {-1, 7, 1.3f}, {{1.5f, 1.2f, 7, nullptr}, {1.6f, 0, 7, nullptr}, {5.6f, 0, 4.2f, "climbs down to the gun deck"}, {5.6f, 1.2f, 4.2f, nullptr}, {-2.9f, 1.2f, 4.2f, nullptr},
+          {-3.0f, 0, 4.2f, nullptr}, {-7.2f, 0, 1.4f, "climbs down to the hold"}, {-7.2f, 1.2f, 1.4f, nullptr}, {5, 1.2f, 1.4f, "walks along the hold"}, {-7.2f, 1.2f, 1.4f, nullptr}, {-7.2f, 0, 1.4f, nullptr},
+          {-3.0f, 0, 4.2f, "comes back up"}});
+    check(attachedCount(w) > w.origPieces - 60, "walking alone does not damage it");
+}
+// Iron balls bounce off a bell until it has had enough; shot off its mounting it falls whole.
+static void bellTest(int kind, uint32_t seed) {
+    World w;
+    Site m;
+    buildSite(w, m, kind, seed, 7);
+    check(w.bells.size() == 1, "has a bell");
+    auto centre = [&] { V3 c; for (int id : w.bells[0].pieces) c += w.P[id].pos; return c / (float)w.bells[0].pieces.size(); };
+    auto whole = [&] { int n = 0; for (int id : w.bells[0].pieces) n += w.P[id].body >= 0 && w.P[id].body == w.P[w.bells[0].pieces[0]].body; return n == (int)w.bells[0].pieces.size(); };
+    auto hit = [&](int ammo) {
+        V3 c = centre(), from = c + (kind == SHIP ? V3(-3, 0.3f, 0.1f) : V3(0.1f, -1, 6));
+        if (w.P[w.bells[0].pieces[0]].body > 0) from = c + V3(0.1f, 4, 0.5f);  // it has fallen
+        int rings = 0;
+        w.fireBall(from, norm(c - from) * 52, 0.24f, ammo);
+        for (int i = 0; i < 180; i++) { w.step(1 / 60.0f); for (auto& e : w.events) rings += e.type == EV_BELL; }
+        return rings;
+    };
+    int chest = -1;
+    for (auto& s : m.spots) if (s.name.find("BELL") != std::string::npos) chest = s.chest[0];
+    bool rang = true, held = true;
+    for (int i = 1; i < Bell::HITS; i++) { rang &= hit(1) > 0; held &= whole() && w.P[w.bells[0].pieces[0]].body == 0 && w.P[chest].body == 0; }
+    check(rang, "the bell rings when hit");
+    check(held, "it survives three balls and protects what is inside");
+    hit(1);
+    bool broken = true;
+    for (int id : w.bells[0].pieces) broken &= w.P[id].body < 0;
+    check(broken, "the fourth breaks it");
+    for (int i = 0; i < 120; i++) w.step(1 / 60.0f);
+    check(w.P[chest].body != 0, "and frees what was inside");
+
+    buildSite(w, m, kind, seed, 7);
+    hit(2);
+    check(whole(), "one shell does not break it");
+    hit(2);
+    check(!whole(), "a second shell does");
+
+    buildSite(w, m, kind, seed, 7);
+    V3 c = centre();
+    for (int i = 0; i < w.origPieces; i++) {  // take its mounting away
+        const Piece& p = w.P[i];
+        if (p.mat == M_WOOD && len(p.pos - c) < 2.6f) w.explode(p.pos, 0.3f, 1);
+    }
+    float low = c.y;
+    bool together = true;
+    for (int i = 0; i < 240; i++) { w.step(1 / 60.0f); together &= whole(); low = std::min(low, centre().y); }
+    printf("  fell %.1f m\n", c.y - low);
+    check(low < c.y - 0.4f, "without its mounting it falls");
+    check(together, "in one piece");
 }
 
 // Usage: physics_test [seed]   (no argument: seeds 1-4 one after another)
@@ -128,9 +220,16 @@ int main(int argc, char** argv) {
         printf("seed %u\n", seed);
         walkTest(seed);
         stairTest(seed);
+        printf("lighthouse %u\n", seed);
+        lighthouseTest(seed);
+        bellTest(LIGHTHOUSE, seed);
+        printf("ship %u\n", seed);
+        shipTest(seed);
+        bellTest(SHIP, seed);
+        printf("mansion %u, bombardment\n", seed);
         World w;
-        Mansion m;
-        buildMansion(w, m, seed, 7);
+        Site m;
+        buildSite(w, m, MANSION, seed, 7);
         int n0 = attachedCount(w), orbs = 0;
         for (auto& s : m.spots) orbs += s.orb;
         printf("  pieces %d, hiding places %zu, orbs %d, floating at build %d\n", n0, m.spots.size(), orbs, w.unsupportedAtBuild);

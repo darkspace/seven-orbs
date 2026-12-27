@@ -13,7 +13,7 @@
 #include "vmath.h"
 
 enum Mat : uint8_t {
-    M_BRICK, M_STONE, M_PLASTER, M_WOOD, M_FLOOR, M_ROOF, M_GLASS, M_FURN, M_COLUMN, M_CHEST, M_LEAF, M_IRON, M_STAIR, M_COUNT
+    M_BRICK, M_STONE, M_PLASTER, M_WOOD, M_FLOOR, M_ROOF, M_GLASS, M_FURN, M_COLUMN, M_CHEST, M_LEAF, M_IRON, M_STAIR, M_BELL, M_SAIL, M_COUNT
 };
 struct MatInfo {
     float density;     // kg/m^3
@@ -40,6 +40,7 @@ struct Piece {
     bool sphere = false, door = false, frag = false, inGrid = false;
     uint32_t color = 0xffffffff, inner = 0xffffffff;
     int8_t innerFace = -1;
+    int8_t bell = -1;  // the bell it is part of, or for other materials the bell it is hidden inside
     float seed = 0, life = -1, fade = 1;
     int adjStart = 0, adjCount = 0;
     float limit = 0, cap = 0;  // structural limits, calibrated on the intact building
@@ -57,7 +58,7 @@ struct Body {
     int ball = 0;      // 0 debris, 1 iron ball, 2 bomb
 };
 
-enum EvType { EV_BREAK, EV_THUD, EV_GLASS, EV_EXPLODE, EV_COLLAPSE };
+enum EvType { EV_BREAK, EV_THUD, EV_GLASS, EV_EXPLODE, EV_COLLAPSE, EV_BELL };
 struct Event { EvType type; V3 pos; float mag; Mat mat; V3 dir; };
 
 // The player on foot. pos is at the feet.
@@ -67,6 +68,14 @@ struct Walker {
     bool grounded = false;
 };
 
+// A bell rings and throws off cannonballs until it has taken enough hits, then breaks. It moves as one piece.
+struct Bell {
+    static constexpr int HITS = 4;  // iron balls needed to break one; a shell counts as two
+    std::vector<int> pieces;
+    int hits = HITS;
+    float quiet = 0;   // seconds before it can be struck again
+};
+
 struct World {
     World();
     void clear();
@@ -74,6 +83,7 @@ struct World {
     // building
     int addPiece(const V3& c, const V3& half, Mat m, uint32_t color, const Q& q = Q());
     void removeOverlaps(Mat victim, float depth);
+    void addBell(const std::vector<int>& metal, const std::vector<int>& inside);
     void finishBuild();  // adjacency + structural calibration
 
     // actions
@@ -89,6 +99,7 @@ struct World {
     std::vector<Piece> P;
     std::vector<Body> B;
     std::vector<Event> events;
+    std::vector<Bell> bells;
     int origPieces = 0, unsupportedAtBuild = 0;
     struct Stats { int active = 0, bodies = 0, contacts = 0, attached = 0; double msStep = 0, msStruct = 0, msPairs = 0, msNarrow = 0, msSolve = 0; } stats;
 
@@ -155,6 +166,10 @@ private:
     void detach(int id, const V3& v, const V3& w);
     void shatter(int id, const V3& v, float spread);
     void splitBody(int bi, int maxSize);
+    bool isBell(int id) const { return P[id].mat == M_BELL && P[id].bell >= 0; }  // part of an unbroken bell
+    bool shielded(int id) const { return P[id].bell >= 0 && P[id].body == 0; }     // an unbroken bell, or safe inside one
+    void strikeBell(int k, int damage, const V3& at);
+    template <class F> void movingBells(F f);
     void clusterize(std::vector<int>& ids, int minSize, int maxSize, const V3& v, const V3& w, const V3& about);
     void solveStructure(bool calibrate);
     void sweepBall(int bi, float dt);

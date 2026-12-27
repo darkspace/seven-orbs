@@ -1,13 +1,13 @@
-// Mansion Breaker: knock a mansion down with a cannon to find the orbs hidden inside.
+// Mansion Breaker: knock a mansion, lighthouse or pirate ship down with a cannon to find the orbs hidden inside.
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 #include "audio.h"
-#include "mansion.h"
 #include "pad.h"
 #include "render.h"
+#include "site.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
 #include <emscripten/html5.h>
@@ -39,7 +39,9 @@ struct Input { bool f = false, b = false, l = false, r = false, fast = false, fi
 struct Game {
     enum State { TITLE, PLAY, WIN } state = TITLE;
     World world;
-    Mansion mansion;
+    Site site;
+    int kind = MANSION;            // which structure
+    float optX[KINDS] = {}, optY = 0, optW = 0, optH = 0;  // their names on the title screen, in pixels
     Rng rng{1234};
     Audio audio;
     std::vector<Particle> parts;
@@ -61,21 +63,29 @@ struct Game {
     int sndBudget = 0;
 
     void start(uint32_t seed) {
-        buildMansion(world, mansion, seed, ORBS);
+        buildSite(world, site, kind, seed, ORBS);
         flags.assign(world.P.size(), 0);
         orbs.clear();
-        for (int i = 0; i < (int)mansion.spots.size(); i++)
-            if (mansion.spots[i].orb) {
+        for (int i = 0; i < (int)site.spots.size(); i++)
+            if (site.spots[i].orb) {
                 Orb o;
-                o.pos = mansion.spots[i].pos;
+                o.pos = site.spots[i].pos;
                 o.spot = i;
                 orbs.push_back(o);
-                for (int id : mansion.spots[i].chest) flags[id] = 1;
+                for (int id : site.spots[i].chest) flags[id] = 1;
             }
         parts.clear(); flashes.clear();
         me = Walker(); me.pos = me.prev = feet = {0, 0, 20}; yaw = 0; pitch = 0.02f;
         shots = found = 0; shells = START_SHELLS; ammo = 1;
         playTime = acc = sense = senseCd = slowmo = winT = shake = reload = recoil = msgT = 0;
+    }
+
+    void choose(int k, uint32_t seed) {
+        k = (k + KINDS) % KINDS;
+        if (state != TITLE || k == kind) return;
+        kind = k;
+        start(seed);
+        audio.play(S_CLICK, 0.7f);
     }
 
     V3 look() const { return {std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)}; }
@@ -120,6 +130,7 @@ struct Game {
     static V3 dustColor(Mat m) {
         switch (m) {
             case M_BRICK: return {0.60f, 0.44f, 0.36f};
+            case M_SAIL: return {0.80f, 0.76f, 0.66f};
             case M_WOOD: case M_FLOOR: case M_FURN: case M_CHEST: case M_STAIR: return {0.52f, 0.44f, 0.34f};
             case M_LEAF: return {0.20f, 0.28f, 0.10f};
             case M_ROOF: return {0.42f, 0.43f, 0.47f};
@@ -130,7 +141,13 @@ struct Game {
     void handleEvents() {
         for (const Event& e : world.events) {
             switch (e.type) {
+                case EV_BELL:
+                    sound(S_BELL, e.pos, e.mag > 0 ? 1.0f : 1.4f, e.mag > 0 ? 1.0f : 0.8f);
+                    sparks(e.pos, e.mag > 0 ? 16 : 50, 0.06f, 7, V3(5, 3.2f, 1.0f), 0.6f, 9);
+                    if (e.mag == 0) { sound(S_CRACK2, e.pos, 1.0f, 0.7f); dust(e.pos, 8, 0.7f, 3, {0.55f, 0.45f, 0.30f}, 0.4f, 2.0f); }
+                    break;
                 case EV_BREAK:
+                    if (e.mat == M_SAIL) { dust(e.pos, 1, 0.5f, 1.5f, dustColor(e.mat), 0.25f, 1.2f); sound(S_WOOD2, e.pos, 0.12f, 1.6f); break; }
                     dust(e.pos, 3, 0.55f, 2.2f, dustColor(e.mat), 0.42f, 1.8f);
                     sound(e.mat == M_FLOOR || e.mat == M_WOOD || e.mat == M_FURN || e.mat == M_CHEST || e.mat == M_STAIR ? (rng.f() < 0.5f ? S_WOOD1 : S_WOOD2) : (Sfx)(S_CRACK1 + rng.i(3)), e.pos, 0.55f);
                     break;
@@ -247,7 +264,7 @@ struct Game {
     void updateOrbs(float dt) {
         for (Orb& o : orbs) {
             if (o.state == 0) {
-                const Spot& s = mansion.spots[o.spot];
+                const Spot& s = site.spots[o.spot];
                 bool open = false;
                 V3 c;
                 int n = 0;
@@ -395,7 +412,7 @@ struct Game {
             float r = state == TITLE ? 47 : 36;
             s.cam.pos = {std::sin(a) * r, 11.5f, std::cos(a) * r};
             if (state == TITLE) s.cam.pos.y = 14;
-            s.cam.dir = norm(V3(0, state == TITLE ? 7.0f : 4.0f, 0) - s.cam.pos);
+            s.cam.dir = norm(V3(0, state == TITLE ? kKind[kind].lookY : 4.0f, 0) - s.cam.pos);
             s.cam.fov = 0.9f;
         } else {
             s.cam.pos = eye();
@@ -432,6 +449,12 @@ struct Game {
             }
         for (auto& [l, t] : flashes) { Light q = l; q.color = q.color * std::min(1.0f, t * 6); s.lights.push_back(q); }
 
+        if (site.lamp >= 0 && world.attached(site.lamp)) {  // the lighthouse lamp, until it is knocked down
+            const V3& l = world.P[site.lamp].pos;
+            s.parts.push_back({l, 2.6f, 0.40f, 0.28f, 0.13f, 0, 0, 0, 1, 1});
+            s.parts.push_back({l, 0.8f, 0.9f, 0.7f, 0.4f, 0, 0, 0, 1, 1});
+            s.lights.push_back({l, 12, V3(5.0f, 3.5f, 1.8f), 2.5f});
+        }
         drawPlayer(s);
         // A lantern so rooms can be explored.
         if (state == PLAY) s.lights.insert(s.lights.begin(), {eye() + V3(0, 0.15f, 0) - look() * 0.1f, 17, V3(15.0f, 11.8f, 8.6f), 5.0f});
@@ -468,10 +491,18 @@ struct Game {
         if (state == TITLE) {
             Renderer::band(s, cx - 620 * u, 40 * u, 1240 * u, 190 * u, ink, 0.45f);
             R.text(s, cx, 58 * u, 84 * u, "Mansion Breaker", CREAM, 1, 0.5f, 1);
-            R.text(s, cx, 170 * u, 25 * u, "Seven orbs are hidden inside. Break the house open to find them.", GOLD, 1, 0.5f);
+            R.text(s, cx, 170 * u, 25 * u, "Seven orbs are hidden inside. Break it open to find them.", GOLD, 1, 0.5f);
+            optY = H - 282 * u; optH = 58 * u; optW = 290 * u;
+            for (int i = 0; i < KINDS; i++) {
+                bool on = i == kind;
+                optX[i] = cx + (i - (KINDS - 1) / 2.0f) * 310 * u;
+                Renderer::rect(s, optX[i] - optW / 2, optY, optW, optH, ink, on ? 0.72f : 0.45f);
+                if (on) Renderer::rect(s, optX[i] - optW / 2, optY + optH - 4 * u, optW, 4 * u, GOLD, 1);
+                R.text(s, optX[i], optY + 11 * u, 28 * u, kKind[i].name, on ? GOLD : CREAM, on ? 1 : 0.75f, 0.5f);
+            }
             Renderer::band(s, cx - 620 * u, H - 206 * u, 1240 * u, 176 * u, ink, 0.5f);
             float bl = 0.75f + 0.25f * std::sin(time * 3.5f);
-            R.text(s, cx, H - 188 * u, 34 * u, padUi ? std::string("Press ") + btn(PAD_A) + " to start" : "Click to start", CREAM, bl, 0.5f);
+            R.text(s, cx, H - 188 * u, 34 * u, padUi ? std::string("D-pad to choose, ") + btn(PAD_A) + " to start" : "Arrow keys or click to choose, Enter to start", CREAM, bl, 0.5f);
             R.text(s, cx, H - 128 * u, 20 * u, padUi ? std::string("Left stick walk    Press it to run    Right stick look    ") + (padPS ? "R2 fire    L2 zoom" : "RT fire    LT zoom")
                           : "Mouse aim    Left click fire    Right click zoom    WASD walk    Shift run    Space jump", CREAM, 0.9f, 0.5f);
             R.text(s, cx, H - 92 * u, 20 * u, padUi ? std::string(btn(PAD_A)) + " jump    " + btn(PAD_Y) + " change ammo    " + btn(PAD_X) + " sense orbs    " + btn(PAD_START) + " pause"
@@ -485,8 +516,8 @@ struct Game {
             Renderer::glow(s, cx, 385 * u, 150 * u, TEAL, 0.35f * a);
             R.text(s, cx, 315 * u, 120 * u, rank(), GOLD, a, 0.5f, 1);
             R.text(s, cx, 485 * u, 28 * u, std::to_string(shots) + " shots     " + clock(playTime), CREAM, a, 0.5f);
-            R.text(s, cx, 530 * u, 20 * u, std::to_string(standing()) + "% of the mansion is still standing", CREAM, 0.85f * a, 0.5f);
-            R.text(s, cx, 585 * u, 24 * u, padUi ? std::string("Press ") + btn(PAD_A) + " for a new mansion" : "Click for a new mansion", TEAL, a * (0.75f + 0.25f * std::sin(time * 3.5f)), 0.5f);
+            R.text(s, cx, 530 * u, 20 * u, std::to_string(standing()) + "% of the " + kKind[kind].noun + " is still standing", CREAM, 0.85f * a, 0.5f);
+            R.text(s, cx, 585 * u, 24 * u, (padUi ? std::string("Press ") + btn(PAD_A) : std::string("Click")) + " for a new " + kKind[kind].noun + "     " + (padUi ? btn(PAD_X) : "C") + " to choose another", TEAL, a * (0.75f + 0.25f * std::sin(time * 3.5f)), 0.5f);
             return;
         }
         // crosshair with reload ring
@@ -532,13 +563,14 @@ struct Game {
             R.text(s, cx, 104 * u, 34 * u, msg, TEAL, a, 0.5f);
             R.text(s, cx, 150 * u, 20 * u, sub, CREAM, a, 0.5f);
         } else if (playTime < 9 && shots == 0) {
-            R.text(s, cx, H - 150 * u, 22 * u, "Blast a way in or walk through the front door. Every shot counts toward your rank.", CREAM, 0.9f, 0.5f);
+            R.text(s, cx, H - 150 * u, 22 * u, std::string(kKind[kind].hint) + " Every shot counts toward your rank.", CREAM, 0.9f, 0.5f);
         }
         if (paused) {
             R.text(s, cx, H * 0.34f, 64 * u, "Paused", CREAM, 1, 0.5f, 1);
             R.text(s, cx, H * 0.34f + 96 * u, 24 * u, padUi ? std::string("Press ") + btn(PAD_A) + " to continue" : "Click to continue", CREAM, 1, 0.5f);
-            R.text(s, cx, H * 0.34f + 136 * u, 21 * u, padUi ? std::string(btn(PAD_Y)) + " new mansion     " + (WEB ? "" : std::string(btn(PAD_BACK)) + " quit")
-                          : WEB ? "N new mansion     M mute     F11 full screen" : "N new mansion     M mute     F11 full screen     Esc quit", CREAM, 0.85f, 0.5f);
+            std::string fresh = std::string(" new ") + kKind[kind].noun + "     ";
+            R.text(s, cx, H * 0.34f + 136 * u, 21 * u, padUi ? btn(PAD_Y) + fresh + btn(PAD_X) + " choose another     " + (WEB ? "" : std::string(btn(PAD_BACK)) + " quit")
+                          : "N" + fresh + "C choose another     M mute     F11 full screen" + (WEB ? "" : "     Esc quit"), CREAM, 0.85f, 0.5f);
         }
     }
     int standing() const { return world.origPieces ? (int)(100.0f * world.stats.attached / world.origPieces + 0.5f) : 100; }
@@ -589,7 +621,8 @@ static int capture(Game& g, Renderer& R, const std::string& dir, uint32_t seed) 
     shot("02_play");
     int k = 0;
     // Fire at walls, then hunt down each orb the way a player using the sense would.
-    for (V3 p : {V3(5.8f, 3.4f, 5), V3(-11.5f, 6.5f, 9), V3(11.5f, 3, 9)}) {
+    static const V3 aims[KINDS][3] = {{{5.8f, 3.4f, 5}, {-11.5f, 6.5f, 9}, {11.5f, 3, 9}}, {{-6, 5, 3.6f}, {7, 3, 3.5f}, {-6, 13, 3}}, {{6, 5, 4}, {-12, 9, 4}, {1, 6, 4.5f}}};
+    for (V3 p : aims[g.kind]) {
         lookAtPoint(p);
         g.ammo = k == 1 ? 2 : 1;
         g.aim();
@@ -609,19 +642,45 @@ static int capture(Game& g, Renderer& R, const std::string& dir, uint32_t seed) 
         for (int i = 0; i < 20; i++) frame(idle, true);
         shot(name);
     };
-    stand({0, 0, 11.5f}, {0, 2.6f, 5}, "10_door");
-    stand({0, 1.2f, 4}, {0, 3, -4}, "11_hall");
-    stand({-9, 1.2f, 7.5f}, {-13, 2.2f, 3}, "12_library");
-    stand({2.2f, 4.9f, 0.2f}, {0, 7.2f, 2.6f}, "15_attic_stairs");
-    stand({-5.5f, 8.6f, 0}, {4, 9.2f, 0.3f}, "16_attic");
-    stand({-13.2f, 1.2f, -3.6f}, {-15, 2.4f, -5}, "17_tower_door");
-    stand({-15.9f, 1.2f, -5}, {-18, 3.0f, -5}, "18_tower");
-    stand({-15.9f, 8.6f, -4.6f}, {-18, 9.4f, -5.6f}, "19_tower_top");
-    stand({6.5f, 4.9f, 3.5f}, {5, 5.6f, -3}, "13_bedroom");
-    stand({5.6f, 1.2f, 2.8f}, {5.8f, 2.7f, 5}, "22_looking_out");
-    stand({-5.7f, 0, 9.0f}, {-5.7f, 2.6f, 0}, "23_looking_in");
-    stand({6.5f, 4.9f, 3.5f}, {5, 5.6f, -3}, "13_bedroom");
-    lookAtPoint({5.5f, 6.0f, -3.4f});
+    if (g.kind == LIGHTHOUSE) {
+        stand({-6, 0, 12}, {-6, 3, 3}, "10_door");
+        stand({-6, 0.9f, 2.6f}, {-4.5f, 2.4f, -2}, "11_foot_of_stairs");
+        stand({-7.2f, 4.5f, 0.9f}, {-4, 5.4f, -1}, "12_landing");
+        stand({-5.2f, 15.3f, 1.1f}, {-6.4f, 16.3f, -0.6f}, "13_lamp_room");
+        stand({-3.6f, 15.3f, 2.8f}, {-6.2f, 16.8f, 5}, "15_fog_bell");
+        stand({5.4f, 1.2f, 2.2f}, {3.5f, 3.2f, -2}, "16_cottage");
+        stand({5, 4.9f, -1.8f}, {9, 5.8f, 0.4f}, "17_loft");
+        stand({-6, 0, 12}, {-6, 17, 5}, "18_bell_from_below");
+        stand({20, 0, 20}, {-3, 8, 0}, "19_outside");
+    } else if (g.kind == SHIP) {
+        stand({-16, 0, 13}, {-6, 5, 5}, "10_scaffold");
+        stand({-1.5f, 7, 3}, {7, 8.6f, 0.5f}, "11_main_deck");
+        stand({3.4f, 7, 0.8f}, {6.3f, 8.4f, 2.3f}, "12_bell");
+        stand({-2.8f, 7, 0}, {-9, 9, 0.6f}, "13_stern");
+        stand({-1.2f, 4.2f, 1.2f}, {7, 5.2f, 2.6f}, "15_gun_deck");
+        stand({3, 1.4f, 0}, {-8, 2.2f, 0.4f}, "16_hold");
+        stand({-12.9f, 9.8f, -0.9f}, {-15.6f, 10.8f, 0.3f}, "17_captain");
+        stand({-13, 12.6f, 0}, {4, 13, 0}, "18_from_the_poop");
+        stand({9.2f, 7, -1}, {14, 8, 0.3f}, "19_forecastle");
+        stand({24, 0, 16}, {2, 9, 0}, "22_bow");
+        stand({-22, 0, -14}, {-4, 9, 0}, "23_stern_quarter");
+    } else {
+        stand({0, 0, 11.5f}, {0, 2.6f, 5}, "10_door");
+        stand({0, 1.2f, 4}, {0, 3, -4}, "11_hall");
+        stand({-9, 1.2f, 7.5f}, {-13, 2.2f, 3}, "12_library");
+        stand({2.2f, 4.9f, 0.2f}, {0, 7.2f, 2.6f}, "15_attic_stairs");
+        stand({-5.5f, 8.6f, 0}, {4, 9.2f, 0.3f}, "16_attic");
+        stand({-13.2f, 1.2f, -3.6f}, {-15, 2.4f, -5}, "17_tower_door");
+        stand({-15.9f, 1.2f, -5}, {-18, 3.0f, -5}, "18_tower");
+        stand({-15.9f, 8.6f, -4.6f}, {-18, 9.4f, -5.6f}, "19_tower_top");
+        stand({6.5f, 4.9f, 3.5f}, {5, 5.6f, -3}, "13_bedroom");
+        stand({5.6f, 1.2f, 2.8f}, {5.8f, 2.7f, 5}, "22_looking_out");
+        stand({-5.7f, 0, 9.0f}, {-5.7f, 2.6f, 0}, "23_looking_in");
+        stand({6.5f, 4.9f, 3.5f}, {5, 5.6f, -3}, "13_bedroom");
+    }
+    if (g.kind == LIGHTHOUSE) stand({5, 4.9f, -1.8f}, {9, 5.8f, 0.4f}, "17_loft");
+    if (g.kind == SHIP) stand({-1.2f, 4.2f, 1.2f}, {7, 5.2f, 2.6f}, "15_gun_deck");
+    if (g.kind == MANSION) lookAtPoint({5.5f, 6.0f, -3.4f});
     g.reload = 0; g.ammo = 1; g.aim(); g.fire();
     for (int i = 0; i < 25; i++) frame(idle, true);
     shot("14_indoor_shot");
@@ -652,8 +711,8 @@ static int capture(Game& g, Renderer& R, const std::string& dir, uint32_t seed) 
     }
     for (int i = 0; i < 420; i++) frame(idle, i % 6 == 0);
     shot("09_win");
-    printf("seed %u: orbs %d/%d in %d shots, state %d, %d%% standing, frame avg %.1f ms worst %.1f ms (cpu+gpu), gpu %.1f ms, GL error %u\n",
-           seed, g.found, ORBS, g.shots, (int)g.state, g.standing(), sum / std::max(1, frames), worst, R.gpuMs, glGetError());
+    printf("%s seed %u: orbs %d/%d in %d shots, state %d, %d%% standing, frame avg %.1f ms worst %.1f ms (cpu+gpu), gpu %.1f ms, GL error %u\n",
+           kKind[g.kind].arg, seed, g.found, ORBS, g.shots, (int)g.state, g.standing(), sum / std::max(1, frames), worst, R.gpuMs, glGetError());
     return g.found == ORBS && g.state == Game::WIN ? 0 : 1;
 }
 
@@ -671,8 +730,12 @@ struct PadTest {
         auto axis = [&](int i, int v) { SDL_JoystickSetVirtualAxis(j, i, (int16_t)v); };
         auto tap = [&](int at, int btn) { if (f == at) SDL_JoystickSetVirtualButton(j, btn, 1); if (f == at + 4) SDL_JoystickSetVirtualButton(j, btn, 0); };
         if (f == 5) { axis(PAD_LT, -32768); axis(PAD_RT, -32768); check(g.padUi, "gamepad detected, prompts switched"); }
-        tap(12, PAD_A);
-        if (f == 20) check(g.state == Game::PLAY && g.me.pos.y < 0.01f, "A starts the game without jumping");
+        tap(6, SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+        if (f == 9) check(g.kind == SHIP && g.state == Game::TITLE, "D-pad chooses another structure");
+        tap(11, SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+        if (f == 14) check(g.kind == MANSION, "and back again");
+        tap(16, PAD_A);
+        if (f == 23) check(g.state == Game::PLAY && g.me.pos.y < 0.01f, "A starts the game without jumping");
         if (f == 25) { a = g.feet.z; axis(1, -32767); }
         if (f == 85) { check(std::fabs(a - g.feet.z - WALK) < 0.6f, "left stick walks forward at full speed"); axis(1, -18000); }
         if (f == 105) a = g.feet.z;
@@ -703,6 +766,7 @@ struct PadTest {
 int main(int argc, char** argv) {
     // Everything the main loop uses is static, because in a browser the loop outlives main().
     std::string capDir;
+    static int kind = MANSION;
     static uint32_t seed = (uint32_t)std::chrono::system_clock::now().time_since_epoch().count();
     static bool padTest = false;
     static double bench = 0;
@@ -711,12 +775,16 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--capture") && i + 1 < argc) capDir = argv[++i];
         else if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed = (uint32_t)strtoul(argv[++i], nullptr, 10);
+        else if (!strcmp(argv[i], "--structure") && i + 1 < argc) {
+            for (kind = 0, i++; kind < KINDS && strcmp(argv[i], kKind[kind].arg);) kind++;
+            if (kind == KINDS) { printf("--structure takes mansion, lighthouse or ship\n"); return 1; }
+        }
         else if (!strcmp(argv[i], "--windowed")) windowed = true;
         else if (!strcmp(argv[i], "--size") && i + 1 < argc && sscanf(argv[i + 1], "%dx%d", &winW, &winH) == 2) { i++; windowed = true; }
         else if (!strcmp(argv[i], "--gles")) gles = true;  // use the same OpenGL level as the browser version
         else if (!strcmp(argv[i], "--padtest")) padTest = windowed = true;
         else if (!strcmp(argv[i], "--bench") && i + 1 < argc) bench = atof(argv[++i]);
-        else { printf("usage: %s [--windowed] [--size WxH] [--seed N] [--bench SECONDS] [--padtest] [--capture DIR] [--gles]\n", argv[0]); return 1; }
+        else { printf("usage: %s [--windowed] [--size WxH] [--structure mansion|lighthouse|ship] [--seed N] [--bench SECONDS] [--padtest] [--capture DIR] [--gles]\n", argv[0]); return 1; }
     }
     bool cap = !capDir.empty();
     if (padTest) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -733,6 +801,7 @@ int main(int argc, char** argv) {
     static Renderer R;
     if (!R.init(SDL_GL_GetProcAddress)) return 1;
     static Game g;
+    g.kind = kind;
     if (cap) { R.autoScale = false; R.resize(1600, 900); int r = capture(g, R, capDir, seed); SDL_Quit(); return r; }
 
     if (!g.audio.init()) fprintf(stderr, "No audio device: %s\n", SDL_GetError());
@@ -757,6 +826,8 @@ int main(int argc, char** argv) {
         else return false;
         return true;
     };
+    // Back to the title screen to choose another structure.
+    static auto toTitle = [] { if (g.paused || (g.state == Game::WIN && g.winT > 1.2f)) { g.state = Game::TITLE; pause(false); g.start(++seed); } };
     static const double t0 = ms();
     static int benchFrames = 0;
     static double cpuSum = 0, cpuWorst = 0;
@@ -778,13 +849,22 @@ int main(int argc, char** argv) {
                 g.pitch = clampf(g.pitch - e.motion.yrel * k, -LOOK_MAX, LOOK_MAX);
             } else if (e.type == SDL_MOUSEBUTTONDOWN) {
                 g.padUi = false;
-                if (confirm()) {}
+                int over = -1;
+                if (g.state == Game::TITLE) {  // the event is in window units, the names in pixels
+                    int ww, wh;
+                    SDL_GetWindowSize(win, &ww, &wh);
+                    float x = (float)e.button.x * R.W / std::max(1, ww), y = (float)e.button.y * R.H / std::max(1, wh);
+                    for (int i = 0; i < KINDS; i++) if (std::fabs(x - g.optX[i]) < g.optW / 2 && y > g.optY && y < g.optY + g.optH) over = i;
+                }
+                if (over >= 0 && over != g.kind) g.choose(over, seed);
+                else if (confirm()) {}
                 else if (e.button.button == 1) mouseFire = clicked = true;
                 else if (e.button.button == 3) mouseZoom = true;
             } else if (e.type == SDL_MOUSEBUTTONUP) {
                 if (e.button.button == 1) mouseFire = false;
                 if (e.button.button == 3) mouseZoom = false;
-            } else if (e.type == SDL_MOUSEWHEEL && g.state == Game::PLAY && !g.paused) { g.ammo = 3 - g.ammo; g.audio.play(S_CLICK, 0.5f); }
+            } else if (e.type == SDL_MOUSEWHEEL && g.state == Game::TITLE) { if (e.wheel.y) g.choose(g.kind + (e.wheel.y < 0 ? 1 : -1), seed); }
+            else if (e.type == SDL_MOUSEWHEEL && g.state == Game::PLAY && !g.paused) { g.ammo = 3 - g.ammo; g.audio.play(S_CLICK, 0.5f); }
             else if (e.type == SDL_KEYDOWN && !e.key.repeat) {
                 int k = e.key.keysym.scancode;
                 g.padUi = false;
@@ -794,6 +874,10 @@ int main(int argc, char** argv) {
 #endif
                 else if (k == SDL_SCANCODE_F11) SDL_SetWindowFullscreen(win, (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
                 else if (k == SDL_SCANCODE_M) g.audio.muted = !g.audio.muted;
+                else if (g.state == Game::TITLE && (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_A)) g.choose(g.kind - 1, seed);
+                else if (g.state == Game::TITLE && (k == SDL_SCANCODE_RIGHT || k == SDL_SCANCODE_D)) g.choose(g.kind + 1, seed);
+                else if (k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER) confirm();
+                else if (k == SDL_SCANCODE_C && (g.paused || g.state == Game::WIN)) toTitle();
                 else if (k == SDL_SCANCODE_N && g.paused) { g.start(++seed); pause(false); }
                 else if (g.state == Game::PLAY && !g.paused) {
                     if (k == SDL_SCANCODE_1 || k == SDL_SCANCODE_2) { g.ammo = k == SDL_SCANCODE_1 ? 1 : 2; g.audio.play(S_CLICK, 0.5f); }
@@ -812,7 +896,10 @@ int main(int argc, char** argv) {
                 int b = e.cbutton.button;
                 bool wasPaused = g.paused;
                 g.padUi = true;
-                if ((b == PAD_A || b == PAD_START) && confirm()) {}
+                if (g.state == Game::TITLE && (b == SDL_CONTROLLER_BUTTON_DPAD_LEFT || b == PAD_LB)) g.choose(g.kind - 1, seed);
+                else if (g.state == Game::TITLE && (b == SDL_CONTROLLER_BUTTON_DPAD_RIGHT || b == PAD_RB)) g.choose(g.kind + 1, seed);
+                else if ((b == PAD_A || b == PAD_START) && confirm()) {}
+                else if (b == PAD_X && (wasPaused || g.state == Game::WIN)) toTitle();
                 else if (b == PAD_START) pause(true);
                 else if (wasPaused && b == PAD_Y) { g.start(++seed); pause(false); }
                 else if (wasPaused && b == PAD_BACK && !WEB) quit = true;
