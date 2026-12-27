@@ -1,0 +1,48 @@
+# Builds the browser version and publishes it at https://darkspace.github.io/seven-orbs/
+name: Web version
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pages
+  cancel-in-progress: true
+env:
+  EMSDK_VERSION: 7.0.5
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: ~/emsdk
+          key: emsdk-${{ env.EMSDK_VERSION }}-1
+      - name: Install Emscripten
+        run: |
+          [ -d ~/emsdk/.git ] || git clone --depth 1 https://github.com/emscripten-core/emsdk ~/emsdk
+          ~/emsdk/emsdk install $EMSDK_VERSION
+          ~/emsdk/emsdk activate $EMSDK_VERSION
+      - name: Build
+        run: |
+          source ~/emsdk/emsdk_env.sh
+          make -j4 web
+          mkdir site
+          cp build/web/index.html LICENSE.md assets/font-license.txt site/
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
