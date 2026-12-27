@@ -17,14 +17,24 @@ SDL_CFLAGS := $(shell sdl2-config --cflags)
 SDL_LIBS   := $(filter-out -mwindows,$(shell sdl2-config --libs))
 SRC      := main physics site mansion lighthouse ship render audio
 OBJ      := $(SRC:%=build/%.o)
+# On Windows the program file gets an icon too, if the tool for it is there.
+ifeq ($(OS),Windows_NT)
+ifneq ($(shell command -v windres),)
+RES      := build/icon.res.o
+endif
+endif
 
-seven-orbs$(EXE): $(OBJ)
+seven-orbs$(EXE): $(OBJ) $(RES)
 	$(CXX) $^ -o $@ $(THREADS) $(SDL_LIBS)
 
 build/%.o: src/%.cpp
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $(SDL_CFLAGS) -c $< -o $@
 build/render.o: assets/font.bin
+build/main.o: assets/icon.rgba
+build/icon.res.o: assets/icon.rc assets/icon.ico
+	@mkdir -p build
+	windres -I assets -O coff $< -o $@
 
 build/physics_test$(EXE): tests/physics_test.cpp build/physics.o build/site.o build/mansion.o build/lighthouse.o build/ship.o
 	$(CXX) $(CXXFLAGS) $^ -o $@

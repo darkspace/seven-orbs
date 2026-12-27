@@ -1,8 +1,14 @@
-# Seven Orbs
+# <img src="assets/icon.png" width="44" alt=""> Seven Orbs
+
+**[Play it in your browser](https://darkspace.github.io/seven-orbs/)** (desktop, with a mouse and keyboard or a gamepad)
 
 Walk through a mansion with a cannon on your shoulder and knock it down to find the seven orbs hidden inside.
 There is also a lighthouse with a keeper's cottage, and a pirate ship in dry dock: choose on the title screen.
 C++20 and OpenGL, with its own destruction physics. No game engine. Runs on Linux, on Windows and in a web browser.
+
+| | | |
+|---|---|---|
+| ![Mansion](screenshots/mansion.jpg) | ![Lighthouse](screenshots/lighthouse.jpg) | ![Pirate ship](screenshots/ship.jpg) |
 
 ## Run
 
@@ -32,6 +38,7 @@ or anywhere if `em++` is on your PATH, then:
     make web
 
 This makes one self-contained page, `build/web/index.html`. Double-click it, or put it on any web host.
+Every push to `main` also builds it and updates the page linked above (`.github/workflows/web.yml`).
 It needs a desktop browser with WebGL 2 and a mouse and keyboard or gamepad. `index.html?structure=ship&seed=42` picks a layout.
 Physics runs on one thread there, so very large collapses are slower than in the native game.
 
@@ -99,4 +106,15 @@ in each structure's file (the floor plan). A new structure needs a file like `li
     ./seven-orbs --padtest                   # gamepad controls, using a virtual gamepad
     ./seven-orbs --bench 7 --size 2880x1800  # frame rate while firing constantly
 
-The font atlas is baked from DejaVu Sans and DejaVu Serif by `tools/bake_font.py`.
+The font atlas is baked from DejaVu Sans and DejaVu Serif by `tools/bake_font.py`, and `tools/make_icon.py` draws the icon.
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md): use, change and share it for any noncommercial purpose.
+
+Required Notice: Copyright (c) 2026 darkspace (https://github.com/darkspace/seven-orbs)
+
+The text font is made from DejaVu, which has [its own license](assets/font-license.txt). The game uses
+[SDL2](https://www.libsdl.org) (zlib license), and the browser version is built with
+[Emscripten](https://emscripten.org) (MIT license).
+

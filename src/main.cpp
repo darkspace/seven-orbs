@@ -24,6 +24,25 @@ __declspec(dllexport) extern const uint32_t AmdPowerXpressRequestHighPerformance
 }
 #endif
 
+#ifndef __EMSCRIPTEN__
+// 64x64 pixels made by tools/make_icon.py. The browser version's icon is in web/shell.html.
+#ifdef __clang__
+#pragma clang diagnostic ignored "-Wc23-extensions"
+#if __has_warning("-Wc++26-extensions")
+#pragma clang diagnostic ignored "-Wc++26-extensions"
+#endif
+#endif
+static unsigned char iconPixels[] = {
+#embed "../assets/icon.rgba"
+};
+static void setIcon(SDL_Window* w) {
+    SDL_Surface* s = SDL_CreateRGBSurfaceWithFormatFrom(iconPixels, 64, 64, 32, 64 * 4, SDL_PIXELFORMAT_RGBA32);
+    if (!s) return;
+    SDL_SetWindowIcon(w, s);
+    SDL_FreeSurface(s);
+}
+#endif
+
 static const float DT = 1 / 60.0f;
 static const float SPEED = 52, BALL_R = 0.24f, LOOK_MAX = 1.45f;
 static const float WALK = 4.6f, RUN = 8.0f, EYE = 1.65f, GUN = 0.33f, PAD_TURN = 3.2f;  // m/s, m/s, eye height, cannon model scale, stick turn speed (rad/s)
@@ -798,6 +817,9 @@ int main(int argc, char** argv) {
     uint32_t wf = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | (cap || padTest || bench > 0 ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN) | (cap || windowed ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
     static SDL_Window* win = SDL_CreateWindow("Seven Orbs", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, winW, winH, wf);
     if (!win || !SDL_GL_CreateContext(win)) { fprintf(stderr, "Could not create an OpenGL 3.3 window: %s\n", SDL_GetError()); return 1; }
+#ifndef __EMSCRIPTEN__
+    setIcon(win);
+#endif
     static Renderer R;
     if (!R.init(SDL_GL_GetProcAddress)) return 1;
     static Game g;
