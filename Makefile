@@ -39,9 +39,11 @@ build/icon.res.o: assets/icon.rc assets/icon.ico
 build/physics_test$(EXE): tests/physics_test.cpp build/physics.o build/site.o build/mansion.o build/lighthouse.o build/ship.o
 	$(CXX) $(CXXFLAGS) $^ -o $@
 
-# Four seeds, two at a time.
+# Four seeds of every part, six at a time.
+PARTS := bombard floors stairs walk lighthouse ship coast
 test: build/physics_test$(EXE)
-	@seq 1 4 | xargs -P 2 -I{} sh -c './build/physics_test {} > build/seed{}.txt; r=$$?; cat build/seed{}.txt; exit $$r'
+	@for p in $(PARTS); do for s in 1 2 3 4; do echo $$s $$p; done; done | xargs -P 6 -L 1 sh -c \
+	  './build/physics_test $$0 $$1 > build/test-$$1-$$0.txt; r=$$?; cat build/test-$$1-$$0.txt; exit $$r'
 
 # Browser version: one self-contained page, build/web/index.html. Needs the Emscripten SDK (see README).
 EMCXX    ?= $(firstword $(shell command -v em++) $(HOME)/emsdk/upstream/emscripten/em++)

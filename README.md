@@ -3,7 +3,7 @@
 **[Play it in your browser](https://darkspace.github.io/seven-orbs/)** (desktop, with a mouse and keyboard or a gamepad)
 
 Walk through a mansion with a cannon on your shoulder and knock it down to find the seven orbs hidden inside.
-There is also a lighthouse with a keeper's cottage, and a pirate ship in dry dock: choose on the title screen.
+There is also a lighthouse on a headland with its keeper's cottage, and a pirate ship wrecked on a beach: choose on the title screen.
 C++20 and OpenGL, with its own destruction physics. No game engine. Runs on Linux, on Windows and in a web browser.
 
 | | | |
@@ -84,6 +84,7 @@ fourth breaks it, and a shell counts as two. Shoot away what it hangs from and i
 |---|---|
 | `src/physics.cpp` | Rigid bodies, structural support and collapse, cannonball damage |
 | `src/site.cpp` | The list of structures; hides the orbs |
+| `src/terrain.h` | The shape of the headland and the beach, and sea level |
 | `src/builder.h` | Walls, floors, roofs, stairs, furniture, chests and bells shared by all structures |
 | `src/mansion.cpp`, `src/lighthouse.cpp`, `src/ship.cpp` | The layout of each structure |
 | `src/main.cpp` | Game rules, cannon, effects, HUD, input |
@@ -95,13 +96,13 @@ fourth breaks it, and a shell counts as two. Shoot away what it hangs from and i
 All three platforms share one renderer, so it only uses what desktop OpenGL 3.3 and WebGL 2 have in common.
 `./seven-orbs --gles` runs it natively at the browser's OpenGL level, which is the quickest way to check a change.
 
-Easy things to tune: `kMat` at the top of `physics.cpp` (how tough each material is and how well its chunks hold together), `IMPACT` just below it (how hard the cannon hits), `Bell::HITS` in `physics.h`,
+Easy things to tune: `kMat` at the top of `physics.cpp` (how tough each material is and how well its chunks hold together), `IMPACT` just below it (how hard the cannon hits), `FLOOR_HOLD` and `Bell::HITS` in `physics.h` (how many hits floors and bells take),
 the constants at the top of `main.cpp` (ball speed, orb count, shells), and `build()`
 in each structure's file (the floor plan). A new structure needs a file like `lighthouse.cpp` and a line in `site.h` and `site.cpp`.
 
 ## Tests
 
-    make test                                # physics, four seeds of every structure
+    make test                                # physics, four seeds of every structure, several at a time
     ./seven-orbs --capture DIR --seed 1      # plays a full game in a hidden window, saves screenshots; add --structure
     ./seven-orbs --padtest                   # gamepad controls, using a virtual gamepad
     ./seven-orbs --bench 7 --size 2880x1800  # frame rate while firing constantly

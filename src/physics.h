@@ -10,10 +10,11 @@
 #pragma once
 #include <vector>
 #include "pool.h"
+#include "terrain.h"
 #include "vmath.h"
 
 enum Mat : uint8_t {
-    M_BRICK, M_STONE, M_PLASTER, M_WOOD, M_FLOOR, M_ROOF, M_GLASS, M_FURN, M_COLUMN, M_CHEST, M_LEAF, M_IRON, M_STAIR, M_BELL, M_SAIL, M_COUNT
+    M_BRICK, M_STONE, M_PLASTER, M_WOOD, M_FLOOR, M_ROOF, M_GLASS, M_FURN, M_COLUMN, M_CHEST, M_LEAF, M_IRON, M_STAIR, M_BELL, M_SAIL, M_CAR, M_RUBBER, M_COUNT
 };
 struct MatInfo {
     float density;     // kg/m^3
@@ -40,6 +41,7 @@ struct Piece {
     bool sphere = false, door = false, frag = false, inGrid = false;
     uint32_t color = 0xffffffff, inner = 0xffffffff;
     int8_t innerFace = -1;
+    int8_t hold = 0, cracks = 0;  // floors: blows left before it breaks, and blows taken
     int8_t bell = -1;  // the bell it is part of, or for other materials the bell it is hidden inside
     float seed = 0, life = -1, fade = 1;
     int adjStart = 0, adjCount = 0;
@@ -52,13 +54,13 @@ struct Body {
     float invM = 0, mass = 0, radius = 0;
     M3 invI, invIw;
     std::vector<int> pieces;
-    bool alive = false, asleep = false, moved = false;
+    bool alive = false, asleep = false, moved = false, wet = false;
     float sleepT = 0, age = 0;
     V3 wakePos;
     int ball = 0;      // 0 debris, 1 iron ball, 2 bomb
 };
 
-enum EvType { EV_BREAK, EV_THUD, EV_GLASS, EV_EXPLODE, EV_COLLAPSE, EV_BELL };
+enum EvType { EV_BREAK, EV_THUD, EV_GLASS, EV_EXPLODE, EV_COLLAPSE, EV_BELL, EV_SPLASH };
 struct Event { EvType type; V3 pos; float mag; Mat mat; V3 dir; };
 
 // The player on foot. pos is at the feet.
@@ -75,6 +77,8 @@ struct Bell {
     int hits = HITS;
     float quiet = 0;   // seconds before it can be struck again
 };
+
+static constexpr int FLOOR_HOLD = 3;  // blows a floorboard takes: an iron ball counts as one, a close shell as two
 
 struct World {
     World();
@@ -96,6 +100,8 @@ struct World {
     bool raycast(const V3& o, const V3& d, float maxT, float& t, int* hit = nullptr, bool throughGlass = false) const;
     bool attached(int id) const { return P[id].body == 0; }
 
+    Terrain land;
+    float reserve = 4.5f;  // how many times its normal load a piece can carry
     std::vector<Piece> P;
     std::vector<Body> B;
     std::vector<Event> events;
@@ -153,6 +159,7 @@ private:
     void gridInsert(int id);
     void gridRemove(int id);
     template <class F> void queryGrid(const V3& mn, const V3& mx, F f);
+    float groundRay(const V3& o, const V3& d, float maxT) const;
     void refresh(Piece& p);
     void updateBodyPieces(Body& b);
     int allocBody();
@@ -166,6 +173,7 @@ private:
     void detach(int id, const V3& v, const V3& w);
     void shatter(int id, const V3& v, float spread);
     void splitBody(int bi, int maxSize);
+    bool crack(int id, int blows);              // returns true once a floor has had enough
     bool isBell(int id) const { return P[id].mat == M_BELL && P[id].bell >= 0; }  // part of an unbroken bell
     bool shielded(int id) const { return P[id].bell >= 0 && P[id].body == 0; }     // an unbroken bell, or safe inside one
     void strikeBell(int k, int damage, const V3& at);

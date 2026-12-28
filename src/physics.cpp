@@ -18,6 +18,8 @@ const MatInfo kMat[M_COUNT] = {
     /* STAIR   */ {650, 30000, 14, 2.5f, false, 0.6f, 0.80f},  // balls chip it, shells still break it
     /* BELL    */ {4000, 30000, 20, 1.0f, false, 0.4f, 1.00f},  // see Bell for how it breaks
     /* SAIL    */ {90, 150, 1, 6.0f, false, 0.8f, 0.60f},
+    /* CAR     */ {700, 1500, 5, 2.0f, false, 0.4f, 0.55f},
+    /* RUBBER  */ {600, 1500, 5, 1.0f, false, 0.9f, 0.90f},
 };
 
 // How hard the cannon hits: the weight of a ball, what it knocks loose, how fast rubble flies and the size
@@ -35,6 +37,8 @@ static double nowMs() {
 World::World() { clear(); }
 
 void World::clear() {
+    land = Terrain();
+    reserve = 4.5f;
     P.clear(); edges.clear(); events.clear(); bells.clear(); freeBodies.clear(); freePieces.clear(); active.clear();
     B.assign(1, Body());  // body 0 = the standing structure
     grid.assign(GX * GY * GZ, {});
@@ -273,6 +277,15 @@ void World::shatter(int id, const V3& v, float spread) {
     }
 }
 
+bool World::crack(int id, int blows) {
+    Piece& p = P[id];
+    if (p.hold <= blows) { p.hold = 0; return true; }
+    p.hold = (int8_t)(p.hold - blows);
+    p.cracks = (int8_t)(p.cracks + blows);
+    events.push_back({EV_THUD, p.pos, 5000, p.mat, V3()});
+    return false;
+}
+
 void World::clusterize(std::vector<int>& ids, int minSize, int maxSize, const V3& v, const V3& w, const V3& about) {
     // Group touching pieces into chunks with a randomised flood fill that follows strong bonds:
     // stone and brick come away in slabs, plaster and roof tiles crumble.
@@ -497,6 +510,7 @@ void World::removeOverlaps(Mat victim, float depth) {
 
 void World::finishBuild() {
     origPieces = (int)P.size();
+    for (Piece& p : P) if (p.mat == M_FLOOR) p.hold = FLOOR_HOLD;
     for (int i = 0; i < origPieces; i++) if (P[i].body == 0) gridInsert(i);
     edges.clear();
     const float M = 0.03f;
@@ -544,7 +558,7 @@ void World::solveStructure(bool calibrate) {
     for (int i = 0; i < n; i++) {
         if (P[i].body != 0) continue;
         attachedCount++;
-        if (P[i].mn.y < 0.05f) { cost[i] = 0; pq.push({0, i}); }
+        if (P[i].mn.y < 0.05f + (P[i].mn.y < Terrain::TOP ? land.height(P[i].pos.x, P[i].pos.z) : 0)) { cost[i] = 0; pq.push({0, i}); }
     }
     // Cheapest path to the ground: straight down is nearly free, sideways costs its length.
     while (!pq.empty()) {
@@ -589,7 +603,8 @@ void World::solveStructure(bool calibrate) {
             if (p.body != 0) continue;
             if (cost[i] > 1e8f) { unsupportedAtBuild++; continue; }
             p.limit = std::max(kMat[p.mat].span, cost[i] * 1.3f + 0.6f);
-            p.cap = std::max(p.mass * 18, load[i] * 4.5f);
+            p.cap = std::max(p.mass * 18, load[i] * reserve);
+            if (p.hold > 0) { p.limit = std::max(8.0f, p.limit * 2); p.cap *= 4; }  // floors stay up while anything near still holds them
         }
         stats.attached = attachedCount;
         return;
@@ -699,8 +714,14 @@ void World::sweepBall(int bi, float dt) {
                 strikeBell(P[id].bell, 1, pt);
                 return;
             }
-        if (B[bi].ball == 2 && (!hits.empty() || p.y < r)) {
-            bool solid = p.y < r;
+        float ground = p.y < Terrain::TOP + r ? land.height(p.x, p.z) : 0;
+        if (B[bi].ball == 2 && p.y < land.sea() && ground < land.sea()) {  // the sea puts out a shell
+            events.push_back({EV_SPLASH, V3(p.x, land.sea(), p.z), 9000, M_IRON, V3()});
+            killBody(bi);
+            return;
+        }
+        if (B[bi].ball == 2 && (!hits.empty() || p.y < ground + r)) {
+            bool solid = p.y < ground + r;
             for (int id : hits) if (P[id].mat != M_GLASS && P[id].mat != M_LEAF && P[id].mat != M_SAIL) solid = true;
             if (solid) {
                 killBody(bi);
@@ -721,6 +742,14 @@ void World::sweepBall(int bi, float dt) {
                 B[bi].v = v * (1 - 0.5f * (1 - k2));
                 continue;
             }
+            if (q.hold > 0) {  // a floor: the ball cracks it and bounces off until it gives way
+                V3 n, pt;
+                float s;
+                sphereBox(p, r + 0.02f, q, n, s, pt);
+                float into = -dot(v, n);
+                if (into <= 0) continue;
+                if (into < 10 || !crack(id, 1)) { B[bi].v = v + n * (into * 1.3f); continue; }
+            }
             if (sp < kMat[q.mat].minSpeed) return;  // too slow to punch through, let the solver bounce it
             float mass = q.mass, power = clampf(sp / 50, 0, 1.2f);
             Mat mat = q.mat;
@@ -729,7 +758,7 @@ void World::sweepBall(int bi, float dt) {
             if (mat != M_GLASS)
                 for (int e = 0; e < ac; e++) {
                     int o = edges[as + e].to;
-                    if (P[o].body == 0 && rng.f() < 0.45f * IMPACT * power / (0.6f + kMat[P[o].mat].tough / 8000))
+                    if (P[o].body == 0 && P[o].hold == 0 && rng.f() < 0.45f * IMPACT * power / (0.6f + kMat[P[o].mat].tough / 8000))
                         detach(o, v * (IMPACT * rng.r(0.08f, 0.22f)) + rng.dir() * 1.2f, rng.dir() * 2.5f);
                 }
             if (mat == M_STAIR) {  // stairs soak up the hit; the spent ball is lightened so it does not then drop through the floor
@@ -763,6 +792,7 @@ void World::explode(const V3& p, float R, float power) {
     for (auto [id, d] : near) {
         if (P[id].body < 0 || shielded(id)) continue;
         if (P[id].body > 0) { wake(P[id].body); continue; }
+        if (P[id].hold > 0 && (d > R * 0.7f || !crack(id, d < R * 0.35f ? 2 : 1))) continue;
         float k = 1 - d / R;
         V3 dir = norm(P[id].pos - p + V3(0, 0.4f, 0));
         V3 v = dir * (power * k * rng.r(0.6f, 1.1f));
@@ -894,20 +924,23 @@ void World::step(float dt) {
             const Piece& p = P[id];
             V3 mn = p.mn - V3(MARGIN), mx = p.mx + V3(MARGIN);
             // ground plane
-            if (mn.y < 0) {
+            if (mn.y < (land.kind ? Terrain::TOP : 0.0f)) {
+                auto high = [&](const V3& c) { return land.kind ? land.height(c.x, c.z) : 0.0f; };
                 m.count = 0;
                 m.n = V3(0, -1, 0);
-                if (p.sphere) m.pt[m.count++] = {V3(p.pos.x, 0, p.pos.z), p.mn.y};
+                if (p.sphere) { float h = high(p.pos); if (p.mn.y < h + MARGIN) m.pt[m.count++] = {V3(p.pos.x, h, p.pos.z), p.mn.y - h}; }
                 else {
                     V3 h = p.half - V3(SHRINK);
                     for (int k = 0; k < 8; k++) {
                         V3 c = p.pos + p.R * V3(k & 1 ? h.x : -h.x, k & 2 ? h.y : -h.y, k & 4 ? h.z : -h.z);
-                        if (c.y < MARGIN) {
-                            if (m.count < 4) m.pt[m.count++] = {c, c.y};
+                        float g = high(c), sep = c.y - g;
+                        if (sep < MARGIN) {
+                            if (g < -0.3f && sep < -0.7f) continue;  // hanging over an edge: do not lift it back on top
+                            if (m.count < 4) m.pt[m.count++] = {c, sep};
                             else {  // replace the shallowest
                                 int w = 0;
                                 for (int j = 1; j < 4; j++) if (m.pt[j].sep > m.pt[w].sep) w = j;
-                                if (c.y < m.pt[w].sep) m.pt[w] = {c, c.y};
+                                if (sep < m.pt[w].sep) m.pt[w] = {c, sep};
                             }
                         }
                     }
@@ -1045,6 +1078,9 @@ void World::step(float dt) {
         Piece& p = P[id];
         if (p.body == 0) {
             float size = clampf(p.mass / 150, 0.4f, 1.5f);
+            if (p.hold > 0) {  // only heavy debris hurts a floor, one blow at a time
+                if (J < 5 * kMat[p.mat].tough * size || !crack(id, 1)) continue;
+            }
             if (J > kMat[p.mat].tough * size) {
                 if (J > 3 * kMat[p.mat].tough * size) shatter(id, V3(0, -1, 0), 1);
                 else detach(id, V3(rng.r(-0.5f, 0.5f), -0.5f, rng.r(-0.5f, 0.5f)), rng.dir());
@@ -1079,7 +1115,14 @@ void World::step(float dt) {
         nBodies++;
         float lim = 0.02f + 0.02f * std::min(12.0f, b.age * 0.3f);
         if (len2(b.v) + 0.15f * len2(b.w) < lim) b.sleepT += dt; else b.sleepT = 0;
-        if (b.pos.y < -20 || std::fabs(b.pos.x) > 64 || std::fabs(b.pos.z) > 64) { killBody(bi); continue; }
+        const float far = b.ball && land.kind ? 250 : 64;  // shots out to sea stay in view until they splash
+        if (b.pos.y < -20 || std::fabs(b.pos.x) > far || std::fabs(b.pos.z) > far) { killBody(bi); continue; }
+        if (land.kind && b.pos.y < land.sea()) {
+            if (!b.wet && b.v.y < -1) events.push_back({EV_SPLASH, V3(b.pos.x, land.sea(), b.pos.z), b.mass * -b.v.y, P[b.pieces[0]].mat, V3()});
+            b.wet = true;
+            b.v *= 0.94f;
+            if (b.pos.y < land.sea() - b.radius - 0.8f) { killBody(bi); continue; }  // sunk out of sight
+        }
         if (b.sleepT > 0.5f && !b.ball) sleep(bi);
     }
     for (int id = 0; id < (int)P.size(); id++) {
@@ -1192,7 +1235,30 @@ void World::walk(Walker& w, const V3& wish, bool jump, float dt) {
     } else {
         w.grounded = false;
         w.vel.y = std::max(w.vel.y - 14 * dt, -30.0f);
-        w.pos.y = std::max(w.pos.y + w.vel.y * dt, std::max(ground, 0.0f));
+        w.pos.y = std::max(w.pos.y + w.vel.y * dt, std::max(ground, land.height(w.pos.x, w.pos.z)));
+    }
+}
+
+float World::groundRay(const V3& o, const V3& d, float maxT) const {
+    if (!land.kind) return d.y < -1e-5f ? std::min(maxT, -o.y / d.y) : maxT;
+    float t = 0, last = 0;
+    if (o.y > Terrain::TOP) {
+        if (d.y > -1e-5f) return maxT;
+        t = last = (Terrain::TOP - o.y) / d.y;
+    }
+    for (;; t += 0.4f) {
+        t = std::min(t, maxT);
+        V3 p = o + d * t;
+        if (p.y < land.height(p.x, p.z)) {
+            for (int i = 0; i < 9; i++) {
+                float m = (last + t) / 2;
+                p = o + d * m;
+                (p.y < land.height(p.x, p.z) ? t : last) = m;
+            }
+            return t;
+        }
+        if (t >= maxT || (d.y >= 0 && p.y > Terrain::TOP)) return maxT;
+        last = t;
     }
 }
 
@@ -1200,12 +1266,13 @@ bool World::raycast(const V3& o, const V3& d, float maxT, float& t, int* hit, bo
     // Walk the grid cells along the ray and test the boxes in them.
     float best = maxT;
     int bid = -1;
-    if (d.y < -1e-5f) best = std::min(best, -o.y / d.y);
+    best = groundRay(o, d, maxT);
+    const bool ground = best < maxT;
     const float stepLen = CELL * 0.45f;
     int last = -1;
     for (float s = 0; s < best + CELL; s += stepLen) {
         V3 p = o + d * s;
-        if (std::fabs(p.x) > 66 || std::fabs(p.z) > 66 || p.y > 36 || p.y < -1) continue;
+        if (std::fabs(p.x) > 66 || std::fabs(p.z) > 66 || p.y > 36 || p.y < (land.kind ? -8 : -1)) continue;
         int bx = cx(p.x), by = cy(p.y), bz = cz(p.z), c0 = cell(bx, by, bz);
         if (c0 == last) continue;
         last = c0;
@@ -1218,5 +1285,5 @@ bool World::raycast(const V3& o, const V3& d, float maxT, float& t, int* hit, bo
     }
     t = best;
     if (hit) *hit = bid;
-    return bid >= 0 || (d.y < -1e-5f && best < maxT);
+    return bid >= 0 || ground;
 }

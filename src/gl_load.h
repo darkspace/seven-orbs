@@ -11,7 +11,7 @@
 // Functions loaded from the driver at startup. To use another one, add its name, then the same name in capitals.
 #define GL_LIST(X) \
  X(Enable, ENABLE) X(Disable, DISABLE) X(BlendFunc, BLENDFUNC) X(DepthFunc, DEPTHFUNC) X(DepthMask, DEPTHMASK) \
- X(Viewport, VIEWPORT) X(Clear, CLEAR) X(PolygonOffset, POLYGONOFFSET) X(DrawArrays, DRAWARRAYS) \
+ X(Viewport, VIEWPORT) X(Clear, CLEAR) X(PolygonOffset, POLYGONOFFSET) X(DrawArrays, DRAWARRAYS) X(DrawElements, DRAWELEMENTS) \
  X(DrawArraysInstanced, DRAWARRAYSINSTANCED) X(CreateShader, CREATESHADER) X(ShaderSource, SHADERSOURCE) \
  X(CompileShader, COMPILESHADER) X(GetShaderiv, GETSHADERIV) X(GetShaderInfoLog, GETSHADERINFOLOG) \
  X(CreateProgram, CREATEPROGRAM) X(AttachShader, ATTACHSHADER) X(LinkProgram, LINKPROGRAM) X(GetProgramiv, GETPROGRAMIV) \

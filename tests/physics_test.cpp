@@ -14,6 +14,11 @@ static int attachedCount(const World& w) {
     for (int i = 0; i < w.origPieces; i++) n += w.P[i].body == 0;
     return n;
 }
+static void supported(const World& w) {
+    for (int i = 0, k = 0; i < w.origPieces && k < 6; i++)
+        if (w.P[i].body == 0 && w.P[i].limit == 0) { auto& p = w.P[i]; printf("    floating mat %d at %.2f %.2f %.2f half %.2f %.2f %.2f\n", p.mat, p.pos.x, p.pos.y, p.pos.z, p.half.x, p.half.y, p.half.z); k++; }
+    check(w.unsupportedAtBuild == 0, "every piece is supported");
+}
 struct Timing { double sum = 0, worst = 0, structWorst = 0, pr = 0, na = 0, so = 0; int n = 0, maxActive = 0, maxContacts = 0; };
 static void run(World& w, float secs, Timing& t) {
     for (int i = 0; i < (int)(secs * 60); i++) {
@@ -125,7 +130,7 @@ static void lighthouseTest(uint32_t seed) {
     World w;
     Site m;
     buildSite(w, m, LIGHTHOUSE, seed, 7);
-    check(w.unsupportedAtBuild == 0, "every piece is supported");
+    supported(w);
     // One turn of 16 treads per storey, starting at sector 2; see lighthouse.cpp.
     std::vector<Stop> up{{-6, 4.6f, 0.9f, "climbs the plinth"}, {-6, 2.3f, 0.9f, "enters the tower"}}, down;
     const char* names[] = {"reaches the first landing", "reaches the second landing", "reaches the top landing", "reaches the lamp room"};
@@ -152,12 +157,13 @@ static void shipTest(uint32_t seed) {
     World w;
     Site m;
     buildSite(w, m, SHIP, seed, 7);
-    check(w.unsupportedAtBuild == 0, "every piece is supported");
+    supported(w);
     route(w, "ship", {-14, 0, 5.6f}, {{-2.8f, 5.6f, 7, "climbs the scaffold"}, {-2.8f, 2.5f, 7, "steps aboard"}, {-5.6f, 2.1f, 7, nullptr}, {-9.3f, 2.1f, 9.8f, "climbs to the quarterdeck"},
           {-10.2f, 0.9f, 9.8f, nullptr}, {-12.0f, 0, 9.8f, nullptr}, {-13.6f, 0, 9.8f, "enters the captain's cabin"}, {-12.0f, 0, 9.8f, nullptr}, {-10.2f, -0.9f, 9.8f, nullptr},
           {-9.4f, -1.4f, 9.8f, nullptr}, {-9.75f, -2.1f, 10.15f, nullptr}, {-13.2f, -2.1f, 12.6f, "climbs to the poop deck"}});
     route(w, "bow", {-1, 7, 0.9f}, {{1, -2.1f, 7, nullptr}, {4.6f, -2.1f, 7, nullptr}, {8.6f, -2.1f, 9.8f, "climbs to the forecastle"}});
     route(w, "cabins", {-6, 7, 0}, {{-10.2f, 0, 7, "enters the officers' cabin"}, {-6, 0, 7, nullptr}, {1, 1.3f, 7, nullptr}, {5.4f, 1.1f, 7, nullptr}, {7, 0, 7, nullptr}, {9.5f, 0, 7, "enters the forecastle"}});
+    route(w, "hole", {3, 0, 16.5f}, {{7.8f, 15.6f, 0, nullptr}, {10.3f, 7.4f, 0, nullptr}, {9.1f, 5.5f, 0, "reaches the hole in the hull"}, {9.0f, 1.2f, 1.4f, "walks through it into the hold"}, {6.2f, 1.2f, 1.4f, "and along the hold"}}, true);
     route(w, "below", {-1, 7, 1.3f}, {{1.5f, 1.2f, 7, nullptr}, {1.6f, 0, 7, nullptr}, {5.6f, 0, 4.2f, "climbs down to the gun deck"}, {5.6f, 1.2f, 4.2f, nullptr}, {-2.9f, 1.2f, 4.2f, nullptr},
           {-3.0f, 0, 4.2f, nullptr}, {-7.2f, 0, 1.4f, "climbs down to the hold"}, {-7.2f, 1.2f, 1.4f, nullptr}, {5, 1.2f, 1.4f, "walks along the hold"}, {-7.2f, 1.2f, 1.4f, nullptr}, {-7.2f, 0, 1.4f, nullptr},
           {-3.0f, 0, 4.2f, "comes back up"}});
@@ -212,69 +218,123 @@ static void bellTest(int kind, uint32_t seed) {
     check(together, "in one piece");
 }
 
-// Usage: physics_test [seed]   (no argument: seeds 1-4 one after another)
+// Fires one shot from the shoulder in all directions, standing on every kind of floor. The floor must hold.
+static void floorTest(uint32_t seed) {
+    static const std::vector<V3> spots[KINDS] = {
+        {{1.8f, 1.2f, 3}, {-5, 1.2f, 2.8f}, {-9.5f, 1.2f, 3}, {5, 4.9f, 1.5f}, {-5, 4.9f, 2.5f}, {9.5f, 4.9f, 2.6f}, {-13, 4.9f, 0.4f}, {-3.5f, 8.6f, 0.2f}, {10.4f, 8.6f, 0}, {0, 4.9f, 7}},
+        {{-6.8f, 0.9f, 1.4f}, {-6.8f, 4.5f, 1}, {-6.8f, 8.1f, 1}, {-6.8f, 11.7f, 1}, {-4.7f, 15.3f, 0.6f}, {-2.6f, 15.3f, 0}, {8, 1.2f, 0.2f}, {8, 4.9f, -1}},
+        {{5, 1.4f, 1.2f}, {-7.2f, 1.4f, 1.2f}, {0, 4.2f, 1.3f}, {7.5f, 4.2f, 0}, {-3, 7, 0}, {3.5f, 7, 1.8f}, {-11, 7, 1}, {-10.5f, 9.8f, 0.5f}, {9.6f, 9.8f, 0}, {-14, 12.6f, 1}}};
+    for (int kind = 0; kind < KINDS; kind++)
+        for (int ammo = 1; ammo <= 2; ammo++) {
+            Rng r(seed * 31 + ammo);
+            int falls = 0, shots = 0;
+            std::string where;
+            for (const V3& at : spots[kind])
+                for (int k = 0; k < 5; k++) {
+                    World w;
+                    Site m;
+                    buildSite(w, m, kind, seed, 7);
+                    Walker p;
+                    p.pos = p.prev = at;
+                    float yaw = 6.283f * (k + r.f()) / 5, pitch = k == 0 ? -1.3f : r.r(-1.0f, 0.25f);
+                    V3 d(std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch));
+                    for (int i = 0; i < 10; i++) { w.walk(p, V3(), false, 1 / 60.0f); w.step(1 / 60.0f); }
+                    float y0 = p.pos.y;
+                    w.fireBall(p.pos + V3(0, 1.6f, 0) + d * 0.4f, d * 52, 0.24f, ammo);
+                    for (int i = 0; i < 180; i++) { w.walk(p, V3(), false, 1 / 60.0f); w.step(1 / 60.0f); }
+                    shots++;
+                    if (p.pos.y < y0 - 0.6f) { falls++; char b[80]; snprintf(b, sizeof b, " (%.1f %.1f %.1f)", at.x, at.y, at.z); where += b; }
+                }
+            printf("  %s, %s: fell through after %d of %d single shots%s\n", kKind[kind].arg, ammo == 1 ? "ball" : "shell", falls, shots, where.c_str());
+            check(falls == 0, "the floor holds after one shot");
+        }
+}
+
+// The car always hides an orb, debris that goes over the edge sinks, and the banked sand can be walked on.
+static void coastTest(uint32_t seed) {
+    World w;
+    Site m;
+    buildSite(w, m, MANSION, seed, 7);
+    bool car = false;
+    int orbs = 0;
+    for (auto& s : m.spots) { orbs += s.orb; car |= s.orb && s.name.find("CAR") != std::string::npos; }
+    check(car && orbs == 7, "one of the seven orbs is in the car");
+    for (int kind : {LIGHTHOUSE, SHIP}) {
+        buildSite(w, m, kind, seed, 7);
+        orbs = 0;
+        for (auto& s : m.spots) orbs += s.orb;
+        check(orbs == 7, "seven orbs hidden");
+        int splashes = 0;
+        V3 from = kind == SHIP ? V3(-24, 2, -4) : V3(8, 2, -8);
+        int ball = w.fireBall(from, V3(0.1f, 0.4f, -1) * 40, 0.24f, 1);
+        for (int i = 0; i < 300; i++) { w.step(1 / 60.0f); for (auto& e : w.events) splashes += e.type == EV_SPLASH; }
+        check(splashes == 1 && !w.B[ball].alive, "a ball shot out to sea splashes once and sinks");
+        float t;
+        check(w.raycast({30, 3, 30}, norm(V3(0.2f, -1, 0)), 20, t) && std::fabs(3 - t / std::sqrt(1.04f) - w.land.height(30 + 0.2f * t / std::sqrt(1.04f), 30)) < 0.05f, "aiming finds the ground");
+    }
+    route(w, "sand bank", {-14, 0, -9}, {{-14, -4.6f, w.land.height(-14, -4.6f), "climbs it"}, {-14, -9, w.land.height(-14, -9), "comes back down"}});
+}
+static void bombardTest(uint32_t seed) {
+    printf("mansion %u, bombardment\n", seed);
+    World w;
+    Site m;
+    buildSite(w, m, MANSION, seed, 7);
+    int n0 = attachedCount(w), orbs = 0;
+    for (auto& s : m.spots) orbs += s.orb;
+    printf("  pieces %d, hiding places %zu, orbs %d, floating at build %d\n", n0, m.spots.size(), orbs, w.unsupportedAtBuild);
+    supported(w);
+    check(orbs == 7, "seven orbs hidden");
+
+    // A shot through a window-height wall should do local damage only.
+    Timing t;
+    shoot(w, {5.7f, 2, 32}, {5.7f, 3.5f, 5}, 1);
+    run(w, 6, t);
+    int n1 = attachedCount(w);
+    printf("  one iron ball: lost %d, avg %.2f ms\n", n0 - n1, t.sum / t.n);
+    check(n0 - n1 > 2 && n0 - n1 < 250, "one shot does local damage");
+
+    shoot(w, {-11.5f, 2, 32}, {-11.5f, 2.5f, 9}, 2);
+    run(w, 6, t);
+    int n2 = attachedCount(w);
+    printf("  one shell: lost %d\n", n1 - n2);
+
+    // Sustained bombardment.
+    Rng r(seed);
+    int prev = n2;
+    for (int k = 0; k < 30; k++) {
+        float a = r.r(0, 6.283f);
+        shoot(w, {std::sin(a) * 34, 2, std::cos(a) * 34}, {r.r(-14, 14), r.r(1.5f, 7), r.r(-5, 7)}, k % 5 == 4 ? 2 : 1);
+        run(w, 1.2f, t);
+        if (k % 10 == 9) { int c = attachedCount(w); printf("  after %d more shots: standing %d (%.0f%%), lost %d\n", k + 1, c, 100.0 * c / n0, prev - c); prev = c; }
+    }
+// Everything must come to rest. Big piles take a while: old fragments expire and what lay on them shifts.
+    int secs = 0;
+    do { run(w, 1, t); secs++; } while (w.stats.active > 0 && secs < 90);
+    printf("  fully at rest after %d s\n", secs);
+    int n3 = attachedCount(w);
+    float maxV = 0;
+    for (auto& b : w.B) if (b.alive && !b.asleep) maxV = std::max(maxV, len(b.v));
+    printf("  end: standing %d (%.0f%%), active %d, bodies %d, fastest %.2f m/s\n", n3, 100.0 * n3 / n0, w.stats.active, w.stats.bodies, maxV);
+    printf("  timing: avg %.2f ms, worst %.2f ms, structure worst %.2f ms, max active %d, max contacts %d\n", t.sum / t.n, t.worst, t.structWorst, t.maxActive, t.maxContacts);
+    printf("  worst step split: pairs %.1f, narrow %.1f, solve %.1f ms\n", t.pr, t.na, t.so);
+    check(finite(w), "no runaway bodies");
+    check(w.stats.active == 0, "all rubble comes to rest within 90 s");
+    check(n3 < n0 * 0.92f, "bombardment brings a lot down");
+}
+
+// Usage: physics_test [seed] [part]   (default: seed 1, every part)
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
-    uint32_t first = argc > 1 ? (uint32_t)atoi(argv[1]) : 1, last = argc > 1 ? first : 4;
-    for (uint32_t seed = first; seed <= last; seed++) {
-        printf("seed %u\n", seed);
-        walkTest(seed);
-        stairTest(seed);
-        printf("lighthouse %u\n", seed);
-        lighthouseTest(seed);
-        bellTest(LIGHTHOUSE, seed);
-        printf("ship %u\n", seed);
-        shipTest(seed);
-        bellTest(SHIP, seed);
-        printf("mansion %u, bombardment\n", seed);
-        World w;
-        Site m;
-        buildSite(w, m, MANSION, seed, 7);
-        int n0 = attachedCount(w), orbs = 0;
-        for (auto& s : m.spots) orbs += s.orb;
-        printf("  pieces %d, hiding places %zu, orbs %d, floating at build %d\n", n0, m.spots.size(), orbs, w.unsupportedAtBuild);
-        if (w.unsupportedAtBuild)
-            for (int i = 0, k = 0; i < w.origPieces && k < 6; i++)
-                if (w.P[i].body == 0 && w.P[i].limit == 0) { auto& p = w.P[i]; printf("    floating mat %d at %.2f %.2f %.2f half %.2f %.2f %.2f\n", p.mat, p.pos.x, p.pos.y, p.pos.z, p.half.x, p.half.y, p.half.z); k++; }
-        check(w.unsupportedAtBuild == 0, "every piece is supported");
-        check(orbs == 7, "seven orbs hidden");
-
-        // A shot through a window-height wall should do local damage only.
-        Timing t;
-        shoot(w, {5.7f, 2, 32}, {5.7f, 3.5f, 5}, 1);
-        run(w, 6, t);
-        int n1 = attachedCount(w);
-        printf("  one iron ball: lost %d, avg %.2f ms\n", n0 - n1, t.sum / t.n);
-        check(n0 - n1 > 2 && n0 - n1 < 250, "one shot does local damage");
-
-        shoot(w, {-11.5f, 2, 32}, {-11.5f, 2.5f, 9}, 2);
-        run(w, 6, t);
-        int n2 = attachedCount(w);
-        printf("  one shell: lost %d\n", n1 - n2);
-
-        // Sustained bombardment.
-        Rng r(seed);
-        int prev = n2;
-        for (int k = 0; k < 30; k++) {
-            float a = r.r(0, 6.283f);
-            shoot(w, {std::sin(a) * 34, 2, std::cos(a) * 34}, {r.r(-14, 14), r.r(1.5f, 7), r.r(-5, 7)}, k % 5 == 4 ? 2 : 1);
-            run(w, 1.2f, t);
-            if (k % 10 == 9) { int c = attachedCount(w); printf("  after %d more shots: standing %d (%.0f%%), lost %d\n", k + 1, c, 100.0 * c / n0, prev - c); prev = c; }
-        }
-// Everything must come to rest. Big piles take a while: old fragments expire and what lay on them shifts.
-        int secs = 0;
-        do { run(w, 1, t); secs++; } while (w.stats.active > 0 && secs < 90);
-        printf("  fully at rest after %d s\n", secs);
-        int n3 = attachedCount(w);
-        float maxV = 0;
-        for (auto& b : w.B) if (b.alive && !b.asleep) maxV = std::max(maxV, len(b.v));
-        printf("  end: standing %d (%.0f%%), active %d, bodies %d, fastest %.2f m/s\n", n3, 100.0 * n3 / n0, w.stats.active, w.stats.bodies, maxV);
-        printf("  timing: avg %.2f ms, worst %.2f ms, structure worst %.2f ms, max active %d, max contacts %d\n", t.sum / t.n, t.worst, t.structWorst, t.maxActive, t.maxContacts);
-        printf("  worst step split: pairs %.1f, narrow %.1f, solve %.1f ms\n", t.pr, t.na, t.so);
-        check(finite(w), "no runaway bodies");
-        check(w.stats.active == 0, "all rubble comes to rest within 90 s");
-        check(n3 < n0 * 0.92f, "bombardment brings a lot down");
-    }
+    uint32_t seed = argc > 1 ? (uint32_t)atoi(argv[1]) : 1;
+    std::string part = argc > 2 ? argv[2] : "all";
+    auto want = [&](const char* name) { bool on = part == "all" || part == name; if (on) printf("%s, seed %u\n", name, seed); return on; };
+    if (want("walk")) walkTest(seed);
+    if (want("stairs")) stairTest(seed);
+    if (want("lighthouse")) { lighthouseTest(seed); bellTest(LIGHTHOUSE, seed); }
+    if (want("ship")) { shipTest(seed); bellTest(SHIP, seed); }
+    if (want("floors")) floorTest(seed);
+    if (want("coast")) coastTest(seed);
+    if (want("bombard")) bombardTest(seed);
     if (fails) printf("%d FAILED\n", fails); else printf("all passed\n");
     return fails != 0;
 }

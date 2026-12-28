@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include "gl_load.h"
+#include "terrain.h"
 #include "vmath.h"
 
 struct BoxInst {
@@ -24,6 +25,7 @@ struct Camera { V3 pos, dir; float fov = 1.05f; };
 
 struct Scene {
     Camera cam;
+    Terrain land;
     float time = 0, flash = 0, dim = 0;
     std::vector<BoxInst> boxes;  // windows go last
     int windows = 0;             // how many of the boxes are windows
@@ -60,6 +62,7 @@ struct Renderer {
 private:
     struct Prog { GLuint id = 0; GLint M = -1, model = -1, color = -1, extra = -1, k = -1; };
     Prog build(const char* name, std::vector<const char*> vs, std::vector<const char*> fs);
+    void setLand(const Terrain& t);
     GLuint tex(int w, int h, GLenum fmt, GLenum filter);
     GLuint rbo(int w, int h, GLenum fmt);
     GLuint fbo(GLuint color, GLuint depth, bool renderbuffers = false);
@@ -69,8 +72,10 @@ private:
     void geometry(const Scene& s, const M4& M, bool ground, bool shade);
     void fullscreen(const Prog& p, GLuint target, int w, int h);
 
-    Prog pBox, pBoxD, pFrame, pFrameD, pPane, pMesh, pMeshD, pGround, pGroundD, pSky, pAO, pBlur, pPart, pDown, pUp, pPost, pHud;
+    Prog pBox, pBoxD, pFrame, pFrameD, pPane, pMesh, pMeshD, pGround, pGroundD, pWater, pSky, pAO, pBlur, pPart, pDown, pUp, pPost, pHud;
     GLuint vaoNone = 0, vaoBox = 0, vaoPart = 0, vaoHud = 0, vaoMesh[MESH_COUNT] = {};
+    GLuint vaoLand = 0, vbLand = 0, ibLand = 0;
+    int landKind = -1, landCount = 0;
     GLuint ubo = 0, vbBox = 0, vbPart = 0, vbHud = 0, vbMesh[MESH_COUNT] = {};
     int meshCount[MESH_COUNT] = {};
     GLuint tShadow = 0, fShadow = 0, tSky = 0, fSky = 0, tFont = 0;

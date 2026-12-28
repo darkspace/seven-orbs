@@ -9,13 +9,14 @@ static const char* COMMON = R"(
 layout(std140) uniform Frame {
     mat4 VP, SM, TM, iVP, V;
     vec4 cam;      // xyz, w = 1 when drawing depth only
-    vec4 sunDir, sunCol;
+    vec4 sunDir, sunCol;   // w: kind of land (see terrain.h), sea level
     vec4 misc;     // time, width, height, light count
     vec4 proj;     // P[0][0], P[1][1], P[2][2], P[3][2]
     vec4 lp[16];   // xyz, radius
     vec4 lc[16];
 };
 float hash1(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float dither(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }  // per pixel; hash1 repeats on some rows
 float hash3(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
 float noise(vec2 p) {
     vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -39,7 +40,7 @@ uniform sampler2D aoTex;
 float sunShadow(vec3 P, vec3 N) {
     vec3 q = (SM * vec4(P + N * 0.05, 1)).xyz * 0.5 + 0.5;
     if (any(lessThan(q.xy, vec2(0.002))) || any(greaterThan(q.xy, vec2(0.998))) || q.z > 0.998) return 1.0;
-    float a = 6.2831 * hash1(gl_FragCoord.xy), s = 0.0;
+    float a = 6.2831 * dither(gl_FragCoord.xy), s = 0.0;
     mat2 R = mat2(cos(a), sin(a), -sin(a), cos(a));
     for (int i = 0; i < 12; i++) {
         float r = sqrt((float(i) + 0.5) / 12.0), t = float(i) * 2.39996;
@@ -51,7 +52,7 @@ float sunShadow(vec3 P, vec3 N) {
 float skyVis(vec3 P, vec3 N) {
     vec3 q = (TM * vec4(P + N * 0.12 + vec3(0, 0.1, 0), 1)).xyz * 0.5 + 0.5;
     if (any(lessThan(q.xy, vec2(0.01))) || any(greaterThan(q.xy, vec2(0.99)))) return 1.0;
-    float a = 6.2831 * hash1(gl_FragCoord.yx + 3.7), s = 0.0;
+    float a = 6.2831 * dither(gl_FragCoord.yx + 3.7), s = 0.0;
     mat2 R = mat2(cos(a), sin(a), -sin(a), cos(a));
     for (int i = 0; i < 10; i++) {
         float r = sqrt((float(i) + 0.5) / 10.0), t = float(i) * 2.39996;
@@ -138,7 +139,7 @@ void main() {
     float gloss = 0.15, metal = 0.0; vec3 emit = vec3(0);
     // rounded edges
     vec3 n = ln, e = half_ - abs(lpos);
-    float bev = mat == 9 ? 0.02 : 0.03, minE = 1e3;
+    float bev = mat >= 15 ? 0.012 : mat == 9 ? 0.02 : 0.03, minE = 1e3;
     for (int k = 0; k < 3; k++) if (k != ax) { n[k] = sign(lpos[k]) * clamp(1.0 - e[k] / bev, 0.0, 1.0) * 0.8 * detail; minE = min(minE, e[k]); }
     float grain = noise(uv * 22.0 + iseed * 40.0) - 0.5;
 
@@ -207,7 +208,19 @@ void main() {
         n = ln; gloss = 0.05;
     } else if (mat == 13) {                              // bronze
         col *= 0.85 + 0.3 * fbm(rp.xy * 6.0 + rp.z * 4.0); gloss = 0.62; metal = 0.75;
+    } else if (mat == 15) {                              // car body: glossy paint, or chrome if it is pale grey
+        float chrome = step(0.5, col.r) * step(0.5, col.b);
+        gloss = 0.92; metal = 0.9 * chrome;
+        if (col.r > 0.9) emit = col * 0.9;               // lamps
+    } else if (mat == 16) { col *= 1.0 + 0.3 * grain; gloss = 0.1;
     } else { col *= 1.0 + 0.2 * grain; gloss = 0.5; metal = 0.6; }
+    int hurt = int((ic.z >> 1) & 3u);                    // a cracked floor
+    if (hurt > 0) {
+        vec2 q = uv * 3.1 + iseed * 30.0; q += 0.5 * vec2(noise(q * 2.0), noise(q * 2.0 + 9.0));
+        float a = abs(noise(q) - 0.5), b = abs(noise(q * 1.9 + 17.0) - 0.5), w = 0.009 * float(hurt) + px * 1.2;
+        col *= 1.0 - 0.85 * max(1.0 - smoothstep(w * 0.5, w, a), hurt > 1 ? 1.0 - smoothstep(w * 0.4, w * 0.8, b) : 0.0);
+        col *= 1.0 - 0.10 * float(hurt);
+    }
 
     vec3 N = normalize(rot(iq, normalize(n)));
     o = vec4(fog(lit(wpos, N, col, gloss, metal) + emit, wpos), 1);
@@ -252,20 +265,21 @@ void main() {
 )";
 
 static const char* GROUND_VS = R"(
+layout(location = 0) in vec4 a;   // x, height, z, metres inland of the waterline
+layout(location = 1) in vec4 b;   // normal
 uniform mat4 M;
-out vec3 wpos;
+uniform vec4 k;                   // x: 1 = the surface of the sea
+out vec3 wpos; out vec3 nrm; out float shore; out float deep;
 void main() {
-    vec2 u = vec2[6](vec2(-1), vec2(-1, 1), vec2(1), vec2(-1), vec2(1), vec2(1, -1))[gl_VertexID];
-    wpos = vec3(u.x * 420.0, 0, u.y * 420.0);
+    wpos = vec3(a.x, mix(a.y, sunCol.w, k.x), a.z);
+    nrm = b.xyz; shore = a.w; deep = sunCol.w - a.y;
     gl_Position = M * vec4(wpos, 1);
 }
 )";
 static const char* GROUND_FS = R"(
-in vec3 wpos;
+in vec3 wpos; in vec3 nrm; in float shore; in float deep;
 out vec4 o;
-void main() {
-    vec2 p = wpos.xz;
-    float d = length(cam.xyz - wpos), det = clamp(1.0 - d / 70.0, 0.0, 1.0);
+vec3 lawn(vec2 p, float det) {
     float big = fbm(p * 0.07), mid = fbm(p * 0.6), fine = noise(p * 14.0) * 0.6 + noise(p * vec2(41.0, 37.0)) * 0.4;
     vec3 g = mix(vec3(0.045, 0.085, 0.022), vec3(0.12, 0.13, 0.04), big * 0.7 + mid * 0.4);
     g *= 0.75 + 0.6 * mix(0.5, fine, det);
@@ -276,10 +290,75 @@ void main() {
     path *= smoothstep(9.0, 9.6, p.y);
     float ring = 1.0 - smoothstep(1.6, 1.9, abs(length(p * vec2(0.8, 1.0) - vec2(0, 2.0)) - 24.0) + w);
     path = max(path * step(p.y, 60.0), ring);
+    vec2 bay = (p - vec2(4.0, 14.5)) / vec2(5.2, 3.7);   // where the car is parked
+    path = max(path, 1.0 - smoothstep(0.92, 1.04, length(bay) + w * 0.25));
     vec3 gr = vec3(0.30, 0.25, 0.19) * (0.7 + 0.6 * mix(0.5, noise(p * 19.0) * 0.5 + noise(p * 47.0) * 0.5, det));
-    vec3 c = mix(g, gr, path);
-    vec3 N = normalize(vec3((noise(p * 9.0) - 0.5) * 0.35 * det, 1, (noise(p * 9.0 + 31.0) - 0.5) * 0.35 * det));
-    o = vec4(fog(lit(wpos, N, c, 0.08, 0.0), wpos), 1);
+    return mix(g, gr, path);
+}
+float seg(vec2 p, vec2 a, vec2 b) { vec2 d = b - a; return length(p - a - d * clamp(dot(p - a, d) / dot(d, d), 0.0, 1.0)); }
+vec3 cape(vec2 p, float det, out float rock) {       // rough grass on top, bare rock at the edge
+    float big = fbm(p * 0.09), mid = fbm(p * 0.7), fine = noise(p * 13.0) * 0.6 + noise(p * vec2(39.0, 35.0)) * 0.4;
+    vec3 g = mix(vec3(0.060, 0.080, 0.024), vec3(0.17, 0.15, 0.055), big * 0.8 + mid * 0.45) * (0.7 + 0.7 * mix(0.5, fine, det));
+    float w = 0.5 * (fbm(p * 1.3) - 0.5);
+    float d = min(min(seg(p, vec2(0, 70), vec2(0, 13)), seg(p, vec2(0, 13), vec2(-6, 5.5))), seg(p, vec2(0, 13), vec2(5.4, 4.5)));
+    vec3 dirt = vec3(0.27, 0.21, 0.14) * (0.7 + 0.6 * mix(0.5, noise(p * 19.0) * 0.5 + noise(p * 47.0) * 0.5, det));
+    g = mix(g, dirt, 1.0 - smoothstep(0.85, 1.25, d + w));
+    float band = fbm(vec2(wpos.y * 2.6 + fbm(p * 0.4) * 2.0, 3.0));
+    vec3 r = mix(vec3(0.10, 0.095, 0.09), vec3(0.26, 0.23, 0.19), band) * (0.65 + 0.7 * fbm(p * 2.3 + wpos.y * 1.7));
+    r *= mix(0.45, 1.0, smoothstep(0.1, 0.9, wpos.y - sunCol.w));      // wet at the bottom
+    rock = smoothstep(3.6, 2.7, shore + 1.6 * (mid - 0.5));
+    return mix(g, r, rock);
+}
+vec3 beach(vec2 p, float det, out float wet) {       // sand, darker where the waves reach, with grass on the dunes
+    float grain = noise(p * 31.0) * 0.5 + noise(p * 67.0) * 0.5, soft = fbm(p * 0.35);
+    vec3 c = mix(vec3(0.42, 0.32, 0.19), vec3(0.54, 0.43, 0.27), soft) * (0.86 + 0.28 * mix(0.5, grain, det));
+    c *= 0.95 + 0.10 * smoothstep(-0.3, 0.3, sin(p.y * 4.0 + 3.0 * fbm(p * 0.5) + p.x * 0.6)) * det;
+    float shell = step(0.994, hash1(floor(p * 24.0))) * smoothstep(0.75, 0.95, det);
+    c = mix(c, vec3(0.70, 0.64, 0.55), shell * 0.5);
+    wet = smoothstep(3.6, 1.2, shore + 1.3 * (noise(p * 0.5) - 0.5) + 0.5 * sin(misc.x * 0.55));
+    c *= mix(1.0, 0.48, wet);
+    float tuft = smoothstep(0.42, 0.62, fbm(p * 0.5 + 7.0) + 0.022 * (p.y - 31.0));
+    vec3 g = mix(vec3(0.10, 0.12, 0.04), vec3(0.26, 0.24, 0.10), noise(p * vec2(21.0, 17.0)));
+    return mix(c, g, tuft * smoothstep(0.35, 0.6, mix(0.6, noise(p * 6.0), det)));
+}
+void main() {
+    vec2 p = wpos.xz;
+    float d = length(cam.xyz - wpos), det = clamp(1.0 - d / 70.0, 0.0, 1.0), x = 0.0, gloss = 0.08, rough = 0.35;
+    int kind = int(sunDir.w + 0.5);
+    vec3 c;
+    if (kind == 0) c = lawn(p, det);
+    else if (kind == 1) { c = cape(p, det, x); rough = mix(0.35, 1.3, x); }
+    else { c = beach(p, det, x); gloss = mix(0.05, 0.55, x); rough = mix(0.22, 0.05, x); }
+    vec3 N = normalize(normalize(nrm) + vec3(noise(p * 9.0) - 0.5, 0, noise(p * 9.0 + 31.0) - 0.5) * rough * det);
+    o = vec4(fog(lit(wpos, N, c, gloss, 0.0), wpos), 1);
+}
+)";
+static const char* WATER_FS = R"(
+in vec3 wpos; in vec3 nrm; in float shore; in float deep;
+out vec4 o;
+float swell(vec2 p) {
+    float t = misc.x;
+    return noise(p * 0.22 + vec2(t * 0.25, t * 0.18)) * 1.5 + noise(p * 0.7 - vec2(t * 0.35, -t * 0.3)) * 0.5 + noise(p * 2.3 + vec2(t * 0.8, -t * 0.5)) * 0.13;
+}
+void main() {
+    vec2 p = wpos.xz;
+    float d = length(cam.xyz - wpos), t = misc.x, e = 0.12 + d * 0.004, h = swell(p);
+    vec3 N = normalize(vec3(h - swell(p + vec2(e, 0)), e / 0.42 * (1.0 + d * 0.012), h - swell(p + vec2(0, e))));
+    vec3 V = normalize(cam.xyz - wpos), R = reflect(-V, N), H = normalize(V + sunDir.xyz);
+    float fr = 0.02 + 0.80 * pow(1.0 - max(dot(N, V), 0.0), 4.0), sh = sunShadow(wpos, vec3(0, 1, 0));
+    float shallow = exp(-max(deep, 0.0) * 1.1);
+    vec3 body = mix(vec3(0.010, 0.045, 0.065), sunDir.w > 1.5 ? vec3(0.16, 0.21, 0.15) : vec3(0.03, 0.12, 0.12), shallow);
+    vec3 light = vec3(0.34, 0.37, 0.56) + sunCol.rgb * sunDir.y * sh;
+    vec3 c = body * light + fr * skyBase(normalize(vec3(R.x, abs(R.y) + 0.04, R.z)));
+    c += sunCol.rgb * sh * 2.2 * pow(max(dot(N, H), 0.0), 260.0);
+    // foam: a churning edge where the water meets the land, and lines of surf rolling in
+    float out_ = -shore, n = fbm(p * 0.9 + vec2(t * 0.15, -t * 0.1)), bits = fbm(p * 3.1 - t * 0.2);
+    float edge = 1.0 - smoothstep(0.2, 1.7 + 0.5 * sin(t * 0.8 + n * 5.0), out_ + 1.2 * (n - 0.5));
+    float roll = sin(out_ * 0.85 + t * 0.75 + n * 5.0);
+    float surf = smoothstep(0.80, 0.98, roll) * smoothstep(13.0, 3.0, out_) * (sunDir.w > 1.5 ? 1.0 : 0.6);
+    float foam = clamp(edge + surf, 0.0, 1.0) * smoothstep(0.30, 0.62, bits + 0.25 * edge);
+    c = mix(c, vec3(0.62, 0.64, 0.66) * light * 0.75, foam * 0.85);
+    o = vec4(fog(c, wpos), 1);
 }
 )";
 
@@ -304,8 +383,11 @@ void main() {
     float a = atan(d.x, d.z);   // distant hills
     float hill = 0.035 + 0.045 * fbm(vec2(a * 3.0, 2.0)) + 0.012 * noise(vec2(a * 60.0, 5.0));
     float hill2 = 0.02 + 0.04 * fbm(vec2(a * 5.0, 9.0)) + 0.010 * noise(vec2(a * 110.0, 1.0));
-    c = mix(c, skyBase(vec3(d.x, 0.02, d.z)) * vec3(0.42, 0.42, 0.52), smoothstep(hill + 0.002, hill, d.y));
-    c = mix(c, skyBase(vec3(d.x, 0.02, d.z)) * vec3(0.20, 0.22, 0.24), smoothstep(hill2 + 0.002, hill2, d.y));
+    float inland = 1.0;
+    if (sunDir.w > 0.5) { inland = smoothstep(-0.05, 0.75, normalize(d.xz).y); hill *= inland; hill2 *= inland; }  // open sea the other way
+    float seen = smoothstep(0.0, 0.1, inland);
+    c = mix(c, skyBase(vec3(d.x, 0.02, d.z)) * vec3(0.42, 0.42, 0.52), seen * smoothstep(hill + 0.002, hill, d.y));
+    c = mix(c, skyBase(vec3(d.x, 0.02, d.z)) * vec3(0.20, 0.22, 0.24), seen * smoothstep(hill2 + 0.002, hill2, d.y));
     o = vec4(c, 1);
 }
 )";
@@ -318,15 +400,16 @@ vec3 vpos(vec2 u) {
     return vec3((u * 2.0 - 1.0) / proj.xy * z, -z);
 }
 void main() {
-    vec3 p = vpos(uv);
+    // This runs at half size, so uv falls exactly between depth pixels; step off the edge or rounding makes bands.
+    vec2 t = 1.0 / misc.yz, at = uv + 0.5 * t;
+    vec3 p = vpos(at);
     if (-p.z > 120.0) { o = vec4(1); return; }
-    vec2 t = 1.0 / misc.yz;
-    vec3 r = vpos(uv + vec2(t.x, 0)) - p, l = p - vpos(uv - vec2(t.x, 0)), u = vpos(uv + vec2(0, t.y)) - p, d = p - vpos(uv - vec2(0, t.y));
+    vec3 r = vpos(at + vec2(t.x, 0)) - p, l = p - vpos(at - vec2(t.x, 0)), u = vpos(at + vec2(0, t.y)) - p, d = p - vpos(at - vec2(0, t.y));
     vec3 n = normalize(cross(abs(r.z) < abs(l.z) ? r : l, abs(u.z) < abs(d.z) ? u : d));
-    float R = 1.0, rad = R * proj.y * 0.5 / -p.z, a0 = 6.2831 * hash1(gl_FragCoord.xy), s = 0.0;
+    float R = 1.0, rad = R * proj.y * 0.5 / -p.z, a0 = 6.2831 * dither(gl_FragCoord.xy), s = 0.0;
     for (int i = 0; i < 14; i++) {
         float k = (float(i) + 0.5) / 14.0, a = a0 + float(i) * 2.39996;
-        vec3 v = vpos(uv + vec2(cos(a) * misc.z / misc.y, sin(a)) * rad * k) - p;
+        vec3 v = vpos(at + vec2(cos(a) * misc.z / misc.y, sin(a)) * rad * k) - p;
         float vv = dot(v, v), f = max(R * R - vv, 0.0);
         s += f * f * f * max((dot(v, n) - 0.02 - 0.0012 * -p.z) / (vv + 0.02), 0.0);
     }
@@ -336,7 +419,7 @@ void main() {
 static const char* BLUR_FS = R"(
 in vec2 uv; out vec4 o;
 uniform sampler2D tex; uniform sampler2D depthTex;
-float z(vec2 u) { return proj.w / ((texture(depthTex, u).r * 2.0 - 1.0) + proj.z); }
+float z(vec2 u) { return proj.w / ((texture(depthTex, u + 0.5 / misc.yz).r * 2.0 - 1.0) + proj.z); }
 void main() {
     vec2 t = 2.0 / misc.yz; float c = z(uv), s = 0.0, w = 0.0;
     for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
@@ -395,7 +478,7 @@ void main() {
     vec2 v = uv - 0.5; c *= 1.0 - dot(v, v) * 0.55;
     c = pow(aces(c), vec3(1.0 / 2.2));
     c = mix(vec3(dot(c, vec3(0.3, 0.6, 0.1))), c, 1.08) * (1.0 - k.y);
-    o = vec4(c + (hash1(gl_FragCoord.xy + misc.x) - 0.5) / 255.0, 1);
+    o = vec4(c + (dither(gl_FragCoord.xy + misc.x) - 0.5) / 255.0, 1);
 }
 )";
 

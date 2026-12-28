@@ -9,6 +9,87 @@
 namespace {
 
 struct MansionGen : Gen {
+    // A 1930s saloon. In its own space +x is forwards, the wheels stand on y=0 and it is centred on z=0.
+    void car(const V3& at, float yaw) {
+        const Q turn = axisAngle({0, 1, 0}, yaw);
+        const M3 R = toM3(turn);
+        const V3 paints[4] = {{0.45f, 0.05f, 0.07f}, {0.05f, 0.24f, 0.13f}, {0.07f, 0.13f, 0.36f}, {0.47f, 0.40f, 0.26f}};
+        const V3 paint = paints[rng.i(4)], black(0.06f, 0.06f, 0.07f), chrome(0.80f, 0.81f, 0.83f), hide(0.45f, 0.24f, 0.12f), tyre(0.09f, 0.09f, 0.09f);
+        auto part = [&](V3 c, V3 h, const V3& col, Mat mat = M_CAR, float tilt = 0) {
+            return w.addPiece(at + R * c, h, mat, jit(col, 0.02f), turn * axisAngle({0, 0, 1}, tilt));
+        };
+        auto span = [&](V3 mn, V3 mx, const V3& col, Mat mat = M_CAR) { return part((mn + mx) * 0.5f, (mx - mn) * 0.5f, col, mat); };
+        // running gear
+        for (float x : {-1.45f, 1.45f}) {
+            span({x - 0.06f, 0.30f, -0.72f}, {x + 0.06f, 0.42f, 0.72f}, black);
+            for (float s : {-1.0f, 1.0f}) {
+                for (int k = 0; k < 10; k++) {
+                    float a = (k * 0.2f - 0.5f) * 3.14159265f;
+                    part({x + std::cos(a) * 0.29f, 0.36f + std::sin(a) * 0.29f, s * 0.80f}, {0.07f, 0.108f, 0.09f}, tyre, M_RUBBER, a);
+                }
+                part({x, 0.36f, s * 0.80f}, {0.155f, 0.155f, 0.07f}, chrome);
+            }
+        }
+        for (int i = 0; i < 4; i++) span({-2.0f + i * 0.9875f, 0.42f, -0.60f}, {-2.0f + (i + 1) * 0.9875f, 0.54f, 0.60f}, black);
+        // bonnet, engine and radiator
+        for (float s : {-1.0f, 1.0f}) {
+            for (int i = 0; i < 2; i++) part({0.8325f + i * 0.745f, 0.77f, s * 0.43f}, {0.3725f, 0.23f, 0.03f}, paint);
+            part({1.205f, 1.03f, s * 0.23f}, {0.745f, 0.03f, 0.23f}, paint);
+        }
+        span({0.46f, 1.06f, -0.02f}, {1.95f, 1.09f, 0.02f}, chrome);
+        span({0.7f, 0.54f, -0.25f}, {1.6f, 0.86f, 0.25f}, black * 2);
+        span({1.95f, 0.52f, -0.34f}, {2.05f, 1.12f, 0.34f}, chrome);
+        for (int i = -2; i <= 2; i++) span({2.05f, 0.60f, i * 0.12f - 0.035f}, {2.07f, 1.04f, i * 0.12f + 0.035f}, black);
+        span({1.97f, 1.12f, -0.03f}, {2.03f, 1.22f, 0.03f}, {0.75f, 0.58f, 0.22f});
+        // wings, running boards, lamps and bumpers
+        for (float s : {-1.0f, 1.0f}) {
+            auto wing = [&](float x, float in) {
+                float z = s * (in + 0.93f) / 2, h = (0.93f - in) / 2;
+                part({x, 0.83f, z}, {0.30f, 0.03f, h}, black);
+                part({x + 0.45f, 0.67f, z}, {0.22f, 0.03f, h}, black, M_CAR, -0.80f);
+                part({x - 0.45f, 0.67f, z}, {0.22f, 0.03f, h}, black, M_CAR, 0.80f);
+            };
+            wing(1.45f, 0.47f);
+            wing(-1.45f, 0.63f);
+            part({0, 0.45f, s * 0.77f}, {0.80f, 0.03f, 0.16f}, black);
+            part({1.60f, 0.97f, s * 0.62f}, {0.12f, 0.11f, 0.11f}, chrome);
+            part({1.735f, 0.97f, s * 0.62f}, {0.015f, 0.08f, 0.08f}, {1.0f, 0.93f, 0.68f});
+            part({2.035f, 0.46f, s * 0.35f}, {0.085f, 0.04f, 0.05f}, black);
+            part({2.16f, 0.46f, s * 0.43f}, {0.04f, 0.05f, 0.43f}, chrome);
+            part({-2.06f, 0.46f, s * 0.35f}, {0.06f, 0.04f, 0.05f}, black);
+            part({-2.16f, 0.46f, s * 0.43f}, {0.04f, 0.05f, 0.43f}, chrome);
+            part({-2.08f, 0.85f, s * 0.50f}, {0.02f, 0.05f, 0.05f}, {0.65f, 0.03f, 0.02f});
+            // cabin side: two doors, windows and pillars, then the side of the boot
+            part({0.02f, 0.77f, s * 0.59f}, {0.43f, 0.23f, 0.03f}, paint);
+            part({-0.83f, 0.77f, s * 0.59f}, {0.42f, 0.23f, 0.03f}, paint);
+            for (float x : {-0.30f, -1.10f}) part({x, 0.90f, s * 0.635f}, {0.07f, 0.015f, 0.015f}, chrome);
+            for (float x : {0.36f, -0.40f, -1.22f}) part({x, 1.19f, s * 0.59f}, {0.03f, 0.19f, 0.03f}, paint);
+            part({-0.02f, 1.19f, s * 0.59f}, {0.35f, 0.19f, 0.015f}, V3(0.7f), M_GLASS);
+            part({-0.81f, 1.19f, s * 0.59f}, {0.38f, 0.19f, 0.015f}, V3(0.7f), M_GLASS);
+            part({0.36f, 1.19f, s * 0.28f}, {0.015f, 0.19f, 0.28f}, V3(0.7f), M_GLASS);
+            part({-1.22f, 1.19f, s * 0.41f}, {0.03f, 0.19f, 0.15f}, paint);
+            part({-1.63f, 0.75f, s * 0.59f}, {0.37f, 0.21f, 0.03f}, paint);
+            part({0.02f, 1.42f, s * 0.33f}, {0.43f, 0.04f, 0.33f}, black);
+            part({-0.85f, 1.42f, s * 0.33f}, {0.44f, 0.04f, 0.33f}, black);
+        }
+        span({-1.15f, 1.46f, -0.5f}, {0.3f, 1.50f, 0.5f}, black);
+        part({-1.22f, 1.19f, 0}, {0.015f, 0.19f, 0.26f}, V3(0.7f), M_GLASS);
+        span({0.39f, 0.54f, -0.56f}, {0.45f, 1.0f, 0.56f}, paint);
+        span({-1.25f, 0.54f, -0.56f}, {-1.19f, 1.0f, 0.56f}, paint);
+        // inside
+        span({-0.45f, 0.54f, -0.54f}, {-0.05f, 0.78f, 0.54f}, hide, M_FURN);
+        span({-0.56f, 0.54f, -0.54f}, {-0.46f, 1.15f, 0.54f}, hide, M_FURN);
+        span({-1.18f, 0.54f, -0.54f}, {-0.78f, 0.78f, 0.54f}, hide, M_FURN);
+        span({0.23f, 0.80f, -0.55f}, {0.385f, 0.97f, 0.55f}, mahogany, M_FURN);
+        span({0.17f, 0.82f, -0.43f}, {0.22f, 1.08f, -0.17f}, black);
+        // the boot, with something in it
+        span({-2.06f, 0.54f, -0.62f}, {-2.0f, 0.96f, 0.62f}, paint);
+        span({-2.06f, 0.96f, -0.62f}, {-1.26f, 1.02f, 0.62f}, paint);
+        span({-2.08f, 0.60f, -0.16f}, {-2.06f, 0.71f, 0.16f}, {0.85f, 0.82f, 0.70f}, M_FURN);
+        chest(at + R * V3(-1.63f, 0.54f, 0), "IN THE TRUNK OF THE CAR", 0.26f, 0.40f);
+        m.spots.back().sure = true;
+    }
+
     void build() {
         const Rect C{-8, 8, -5, 5}, WL{-15, -8, -7, 9}, WR{8, 15, -7, 9}, T{-19, -15, -7, -3};
         const std::vector<Open> none;
@@ -172,6 +253,8 @@ struct MansionGen : Gen {
         table(13.4f, L2, -2.6f, 0.8f, 0.5f);
         for (float x : {-5.5f, -1.5f, 1.2f, 6.2f}) crate(x, L3, rng.r(-1.9f, -1.3f), rng.r(0.25f, 0.45f));  // clear of the stairs
         for (float z : {-6.1f, 0.5f, 4.0f}) { crate(-11.5f + rng.r(-0.8f, 0.8f), L3, z, rng.r(0.25f, 0.45f)); crate(11.5f + rng.r(-0.8f, 0.8f), L3, z < 0 ? 7.6f : z + 0.6f, rng.r(0.25f, 0.45f)); }
+
+        car({5.3f, 0, 14.6f}, -2.5f);  // parked on the drive, facing arrivals
 
         // ---- garden
         hedge(-7.4f, -4.6f, 9.2f, 9.8f);

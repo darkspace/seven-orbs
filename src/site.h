@@ -17,6 +17,7 @@ struct Spot {
     std::string name;
     std::vector<int> chest;    // pieces of the chest around it
     bool orb = false;
+    bool sure = false;         // always holds an orb
 };
 
 struct Rect { float x0, x1, z0, z1; };

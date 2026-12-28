@@ -29,7 +29,7 @@ struct LighthouseGen : Gen {
         for (int i = -5; i < 5; i++)
             for (int j = -5; j < 5; j++) {
                 float x = i + 0.5f, z = j + 0.5f;
-                if (x * x + z * z < 4.6f * 4.6f) box(at + V3((float)i, 0.7f, (float)j), at + V3(i + 1.0f, F0, j + 1.0f), M_STONE, stone);
+                if (x * x + z * z < 4.6f * 4.6f) w.P[box(at + V3((float)i, 0.7f, (float)j), at + V3(i + 1.0f, F0, j + 1.0f), M_STONE, stone)].hold = FLOOR_HOLD;
             }
         chest(at + V3(-2.1f, 0, 1.4f), "UNDER THE TOWER FLOOR");
         for (int s = 0; s < 2; s++)
@@ -67,7 +67,7 @@ struct LighthouseGen : Gen {
                 for (int i = 0; i < 2; i++)
                     arc(at + V3(0, bottom, 0), a - step / 2, a + step / 2, ro - WIDE * (1 - i * 0.5f), WIDE / 2, top - bottom, M_STAIR, oak);
             }
-            float up = y + STOREY - 0.2f, ro = radius(y + STOREY) - 0.01f, rc = ro - WIDE - 0.02f;
+            float up = y + STOREY - 0.2f, ro = radius(y + STOREY - 0.45f) - 0.005f, rc = ro - WIDE - 0.02f;
             for (int k = 0; k < 5; k++)  // the floor above, left open over the upper treads for headroom
                 for (int i = 0; i < 2; i++)
                     arc(at + V3(0, up, 0), (FIRST + k - 0.5f) * step, (FIRST + k + 0.5f) * step, ro - WIDE * (1 - i * 0.5f), WIDE / 2, 0.2f, M_FLOOR, boards);
@@ -91,8 +91,8 @@ struct LighthouseGen : Gen {
         // ---- gallery round the lamp room
         const float G = F0 + 4 * STOREY, rl = radius(G);
         ring(at + V3(0, G - 0.65f, 0), radius(14.4f) + thick, 0.4f, 0.45f, N, false, M_COLUMN, trim);
-        ring(at + V3(0, G - 0.2f, 0), rl, 0.8f, 0.2f, N, false, M_COLUMN, trim);
-        ring(at + V3(0, G - 0.2f, 0), rl + 0.8f, 0.8f, 0.2f, N, false, M_COLUMN, trim);
+        for (float r : {rl, rl + 0.8f})
+            for (int id : ring(at + V3(0, G - 0.2f, 0), r, 0.8f, 0.2f, N, false, M_COLUMN, trim)) w.P[id].hold = FLOOR_HOLD;
         for (int i = 0; i < N; i++) {
             rbox(polar(i + 0.5f, rl + 1.5f, G + 0.45f), {0.05f, 0.45f, 0.05f}, (i + 0.5f) * step, M_COLUMN, white);
             arc(at + V3(0, G + 0.9f, 0), (i - 0.5f) * step, (i + 0.5f) * step, rl + 1.44f, 0.12f, 0.1f, M_COLUMN, red);
@@ -166,27 +166,30 @@ struct LighthouseGen : Gen {
         tower();
         cottage();
 
-        // ---- outside: an oil store, rocks and a picket fence
+        // ---- outside: an oil store, a picket fence and the rocks of the headland
         const Rect O{-4.2f, -1.2f, -9.5f, -6.5f};
         shell(O, 0, 5, 0.3f, M_STONE, stone, stone, 15, {}, {{-3.3f, -2.1f, 0, 2.5f, DOOR}}, {}, {});
         for (float x = O.x0; x < O.x1 - 0.1f; x += 1) box({x, 2.5f, O.z0}, {x + 1, 2.7f, O.z1}, M_WOOD, oak);
         chest({-1.95f, 0, -8.7f}, "IN THE OIL STORE");
         for (float z : {-8.8f, -8.1f}) box({-3.8f, 0, z}, {-3.3f, 0.8f, z + 0.5f}, M_FURN, {0.25f, 0.30f, 0.32f});
 
-        for (int i = 0; i < 34; i++) {
-            float a = rng.r(0, 6.283f), r = rng.r(30, 44), s = rng.r(0.3f, 1.0f);
-            V3 p(std::sin(a) * r, 0, std::cos(a) * r);
-            if (p.z > 0 && std::fabs(p.x) < 5) continue;  // keep the way in clear
-            for (int k = 0; k < 2; k++, s *= 0.65f) {
-                rbox(p + V3(0, s * 0.45f, 0), {s, s * 0.45f, s * rng.r(0.7f, 1.0f)}, rng.r(0, 3.14f), M_STONE, stone * rng.r(0.7f, 1.0f));
-                p.y += s * 0.9f;
-            }
+        // boulders at the foot of the cliffs, and a few in the grass above
+        for (int i = 0; i < 64; i++) {
+            float a = rng.r(-0.35f, 3.5f) + 1.5707963f, want = i < 52 ? rng.r(-4.0f, 0.8f) : rng.r(3.5f, 5), r = 14;
+            V3 dir(std::sin(a), 0, std::cos(a)), p;
+            while (r < 60 && w.land.shore(1 + dir.x * r, 3 + dir.z * r) > want) r += 0.25f;
+            p = V3(1, 0, 3) + dir * r;
+            if (p.z > 26) continue;
+            p.y = w.land.height(p.x, p.z) - 0.15f;
+            float s = i < 52 ? rng.r(0.9f, 2.3f) : rng.r(0.3f, 0.6f);
+            rock(p + V3(0, s * 0.45f, 0), s);
+            if (i & 1) rock(p + V3(dir.z * s * 0.9f, s * 0.2f, -dir.x * s * 0.9f), s * 0.7f);
         }
         for (float x = 2.2f; x < 13; x += 0.45f)
             if (x < 4.4f || x > 6.4f) box({x, 0, 8.0f}, {x + 0.12f, 0.95f, 8.06f}, M_FURN, white);
         for (auto [a, b] : {std::pair{2.1f, 4.4f}, std::pair{6.5f, 12.9f}}) box({a, 0.55f, 8.06f}, {b, 0.67f, 8.12f}, M_FURN, white);
-        const V3 trees[] = {{16, 0, -10}, {19, 0, 2}, {-17, 0, -13}, {4, 0, -16}};
-        for (const V3& t : trees) tree(t.x + rng.r(-1, 1), t.z + rng.r(-1, 1), rng.r(0.8f, 1.1f));
+        const V3 trees[] = {{14.5f, 0, -4}, {-16, 0, 34}, {19, 0, 35}, {8, 0, 40}, {-10, 0, 42}};
+        for (const V3& t : trees) tree(t.x + rng.r(-1, 1), t.z + rng.r(-1, 1), rng.r(0.7f, 0.95f));
     }
 };
 

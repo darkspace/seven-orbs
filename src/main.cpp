@@ -151,6 +151,7 @@ struct Game {
             case M_BRICK: return {0.60f, 0.44f, 0.36f};
             case M_SAIL: return {0.80f, 0.76f, 0.66f};
             case M_WOOD: case M_FLOOR: case M_FURN: case M_CHEST: case M_STAIR: return {0.52f, 0.44f, 0.34f};
+            case M_CAR: case M_RUBBER: return {0.35f, 0.34f, 0.33f};
             case M_LEAF: return {0.20f, 0.28f, 0.10f};
             case M_ROOF: return {0.42f, 0.43f, 0.47f};
             default: return {0.62f, 0.58f, 0.53f};
@@ -165,6 +166,13 @@ struct Game {
                     sparks(e.pos, e.mag > 0 ? 16 : 50, 0.06f, 7, V3(5, 3.2f, 1.0f), 0.6f, 9);
                     if (e.mag == 0) { sound(S_CRACK2, e.pos, 1.0f, 0.7f); dust(e.pos, 8, 0.7f, 3, {0.55f, 0.45f, 0.30f}, 0.4f, 2.0f); }
                     break;
+                case EV_SPLASH: {
+                    float k = clampf(e.mag / 9000, 0.25f, 1.3f);
+                    dust(e.pos + V3(0, 0.3f, 0), (int)(4 + 8 * k), 0.5f + 0.8f * k, 3 + 3 * k, {0.75f, 0.85f, 0.95f}, 0.45f, 1.1f);
+                    sparks(e.pos, (int)(14 + 26 * k), 0.07f, 4 + 4 * k, V3(0.7f, 0.8f, 0.95f), 0.9f, 9, V3(0, 3 + 4 * k, 0));
+                    sound(S_SPLASH, e.pos, 0.4f + 0.7f * k, 1.25f - 0.4f * k);
+                    break;
+                }
                 case EV_BREAK:
                     if (e.mat == M_SAIL) { dust(e.pos, 1, 0.5f, 1.5f, dustColor(e.mat), 0.25f, 1.2f); sound(S_WOOD2, e.pos, 0.12f, 1.6f); break; }
                     dust(e.pos, 3, 0.55f, 2.2f, dustColor(e.mat), 0.42f, 1.8f);
@@ -259,6 +267,18 @@ struct Game {
         senseCd = 16;
         audio.play(S_PING, 1);
     }
+    // The player can paddle but not swim, and stays back from the cliff edge.
+    V3 ashore(V3 p) const {
+        const Terrain& t = world.land;
+        const float want = t.kind == CAPE ? 2.6f : -2.0f, e = 0.1f;
+        for (int i = 0; i < 40 && t.kind; i++) {
+            float d = t.shore(p.x, p.z);
+            if (d >= want) break;
+            V3 g((t.shore(p.x + e, p.z) - d) / e, 0, (t.shore(p.x, p.z + e) - d) / e);
+            p += g * (std::min(1.0f, want - d + 0.001f) / std::max(0.1f, len2(g)));
+        }
+        return p;
+    }
     void walk(const Input& in, float dt) {
         V3 f(std::sin(yaw), 0, -std::cos(yaw)), v;
         if (in.f) v += f;
@@ -271,11 +291,13 @@ struct Game {
         world.walk(me, v, in.jump, dt);
         float l = std::sqrt(me.pos.x * me.pos.x + me.pos.z * me.pos.z);
         if (l > 48) { me.pos.x *= 48 / l; me.pos.z *= 48 / l; }
+        me.pos = ashore(me.pos);
         V3 d = me.pos - me.prev;
         if (me.grounded) stride += std::sqrt(d.x * d.x + d.z * d.z);
         if ((int)(stride / 1.9f) != stepSide) {
             stepSide = (int)(stride / 1.9f);
-            audio.play(me.pos.y > 1 ? S_WOOD1 : S_CRACK2, me.pos.y > 1 ? 0.10f : 0.05f, 0, rng.r(0.6f, 0.75f));
+            bool indoors = me.pos.y > 1 + world.land.height(me.pos.x, me.pos.z);
+            audio.play(indoors ? S_WOOD1 : S_CRACK2, indoors ? 0.10f : 0.05f, 0, rng.r(0.6f, 0.75f));
         }
     }
 
@@ -347,7 +369,8 @@ struct Game {
             p.pos += p.vel * dt;
             p.size += p.grow * dt;
             p.rot += p.spin * dt;
-            if (p.pos.y < 0.03f && p.kind == 1) { p.pos.y = 0.03f; p.vel = V3(p.vel.x * 0.5f, -p.vel.y * 0.3f, p.vel.z * 0.5f); }
+            if (p.pos.y < Terrain::TOP && p.kind == 1)
+              if (float h = std::max(world.land.height(p.pos.x, p.pos.z), world.land.sea()) + 0.03f; p.pos.y < h) { p.pos.y = h; p.vel = V3(p.vel.x * 0.5f, -p.vel.y * 0.3f, p.vel.z * 0.5f); }
             i++;
         }
         // iron balls leave a faint trail
@@ -424,6 +447,7 @@ struct Game {
     void buildScene(Scene& s, const Renderer& R) {
         s.boxes.clear(); s.meshes.clear(); s.parts.clear(); s.lights.clear(); s.hud.clear();
         s.time = time;
+        s.land = world.land;
         s.flash = flash;
         s.dim = paused ? 0.35f : 0;
         if (state == TITLE || state == WIN) {
@@ -449,7 +473,7 @@ struct Game {
             if (p.body < 0 || p.sphere) continue;
             V3 pos = p.pos;
             if (p.body > 0) { const Body& b = world.B[p.body]; if (!b.asleep) pos += (b.v + cross(b.w, p.pos - b.pos)) * acc; }
-            (p.mat == M_GLASS ? glass : s.boxes).push_back({pos, p.seed, p.rot, p.half * 1.001f, (float)p.mat, p.rest, (float)p.innerFace, p.color, p.inner, flags[i], p.fade});
+            (p.mat == M_GLASS ? glass : s.boxes).push_back({pos, p.seed, p.rot, p.half * 1.001f, (float)p.mat, p.rest, (float)p.innerFace, p.color, p.inner, flags[i] | (uint32_t)std::min<int>(p.cracks, 3) << 1, p.fade});
         }
         for (const Body& b : world.B) if (b.alive && b.ball)
             s.meshes.push_back({MESH_SPHERE, trs(b.pos + b.v * acc, toM3(b.rot), V3(BALL_R)), b.ball == 2 ? V3(0.25f, 0.05f, 0.03f) : V3(0.05f, 0.05f, 0.055f), 0.6f, V3(), 0.8f});
@@ -670,7 +694,9 @@ static int capture(Game& g, Renderer& R, const std::string& dir, uint32_t seed) 
         stand({5.4f, 1.2f, 2.2f}, {3.5f, 3.2f, -2}, "16_cottage");
         stand({5, 4.9f, -1.8f}, {9, 5.8f, 0.4f}, "17_loft");
         stand({-6, 0, 12}, {-6, 17, 5}, "18_bell_from_below");
-        stand({20, 0, 20}, {-3, 8, 0}, "19_outside");
+        stand({19, 0, 23}, {-3, 6, 0}, "19_outside");
+        stand({-17, 0, 14}, {-24, -1, -14}, "24_cliff");
+        stand({-2.6f, 15.3f, 0}, {30, 0, -28}, "25_from_the_gallery");
     } else if (g.kind == SHIP) {
         stand({-16, 0, 13}, {-6, 5, 5}, "10_scaffold");
         stand({-1.5f, 7, 3}, {7, 8.6f, 0.5f}, "11_main_deck");
@@ -682,9 +708,18 @@ static int capture(Game& g, Renderer& R, const std::string& dir, uint32_t seed) 
         stand({-13, 12.6f, 0}, {4, 13, 0}, "18_from_the_poop");
         stand({9.2f, 7, -1}, {14, 8, 0.3f}, "19_forecastle");
         stand({24, 0, 16}, {2, 9, 0}, "22_bow");
-        stand({-22, 0, -14}, {-4, 9, 0}, "23_stern_quarter");
+        stand({12.5f, 0, 8.3f}, {8.8f, 2.6f, 3}, "27_hole");
+        stand({7, 1.4f, -0.6f}, {9.2f, 2.4f, 3}, "28_hole_from_inside");
+        stand({-2, 0, 17}, {3, 5, 6}, "29_fallen_mast");
+        stand({-23, 0, -8}, {-4, 7, 0}, "23_stern_quarter");
+        stand({22, 0, 22}, {13, 0, 13}, "24_rowing_boat");
+        stand({17, 0, -7}, {-6, 1, -22}, "25_surf");
+        stand({-14, 12.6f, 1}, {-32, 0, -20}, "26_out_to_sea");
     } else {
         stand({0, 0, 11.5f}, {0, 2.6f, 5}, "10_door");
+        stand({1.2f, 0, 18.6f}, {5.3f, 0.7f, 14.6f}, "24_car");
+        stand({9.6f, 0, 11.6f}, {5.3f, 0.7f, 14.6f}, "25_car_back");
+        stand({2.0f, 0, 14.6f}, {5.3f, 0.8f, 14.6f}, "26_car_side");
         stand({0, 1.2f, 4}, {0, 3, -4}, "11_hall");
         stand({-9, 1.2f, 7.5f}, {-13, 2.2f, 3}, "12_library");
         stand({2.2f, 4.9f, 0.2f}, {0, 7.2f, 2.6f}, "15_attic_stairs");
@@ -704,6 +739,14 @@ static int capture(Game& g, Renderer& R, const std::string& dir, uint32_t seed) 
     for (int i = 0; i < 25; i++) frame(idle, true);
     shot("14_indoor_shot");
     g.shots--;
+    if (g.kind == MANSION) {  // crack a floor twice; it must still hold
+        stand({-3.8f, 4.9f, 2.8f}, {-5.4f, 4.9f, 0.9f}, "27_floor");
+        for (int k = 0; k < 2; k++) {
+            g.reload = 0; g.aim(); g.fire(); g.shots--;
+            for (int i = 0; i < 60; i++) frame(idle, i % 6 == 0);
+        }
+        shot("28_cracked_floor");
+    }
     bool snap = false;
     for (int n = 0; n < 60 && g.found < ORBS; n++) {
         int best = -1;
@@ -711,7 +754,9 @@ static int capture(Game& g, Renderer& R, const std::string& dir, uint32_t seed) 
         if (best < 0) break;
         V3 o = g.orbs[best].pos;
         float a = std::atan2(o.x, o.z + 0.01f);
-        g.me.pos = g.me.prev = g.feet = {std::sin(a) * 27, 0, std::cos(a) * 27};
+        V3 at = g.ashore({std::sin(a) * 27, 0, std::cos(a) * 27});
+        at.y = g.world.land.height(at.x, at.z);
+        g.me.pos = g.me.prev = g.feet = at;
         g.me.vel = V3();
         lookAtPoint(o);
         g.reload = 0;

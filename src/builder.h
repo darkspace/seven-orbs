@@ -337,6 +337,11 @@ struct Gen {
         w.P[id].inner = rgb(inCol.x, inCol.y, inCol.z);
         return id;
     }
+    // A boulder: a block lying at an odd angle.
+    void rock(const V3& c, float s) {
+        Q q = axisAngle({0, 1, 0}, rng.r(0, 3.14f)) * axisAngle({1, 0, 0}, rng.r(-0.5f, 0.5f)) * axisAngle({0, 0, 1}, rng.r(-0.5f, 0.5f));
+        w.addPiece(c, {s, s * rng.r(0.5f, 0.75f), s * rng.r(0.65f, 1.0f)}, M_STONE, jit(stone * rng.r(0.6f, 0.95f)), q);
+    }
     // A block of a ring: spans angles a0..a1 and radii ri..ri+t.
     int arc(const V3& c, float a0, float a1, float ri, float t, float h, Mat mat, const V3& col, bool lined = false, const V3& inCol = V3(1)) {
         float a = (a0 + a1) / 2, r = ri + t / 2;

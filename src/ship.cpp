@@ -1,4 +1,4 @@
-// The pirate ship, propped up in a dry dock.
+// The pirate ship, wrecked on a beach: holed near the bow, mainmast down, and shored up with timbers.
 #include "builder.h"
 
 // Layout (metres): the bow points along +x and the player starts off the starboard side (+z).
@@ -115,8 +115,12 @@ struct ShipGen : Gen {
         V3 c = V3(mx, y, 0) + ahead * (mr * 1.35f + 0.1f);
         for (int i = 0; i < 3; i++) rbox(c + along * (len * (i - 1) / 3), {0.11f, 0.11f, len / 6}, a, M_WOOD, spar);
         const int nx = 5, ny = std::max(2, (int)std::lround(drop / 1.3f));
+        int torn[nx];
+        for (int& t : torn) t = ny - (rng.f() < 0.55f ? 1 + rng.i(2) : 0);  // rows left in each strip
+        torn[rng.i(nx)] = ny;
         for (int j = 0; j < ny; j++)
             for (int i = 0; i < nx; i++) {
+                if (j >= std::max(1, torn[i])) continue;
                 float wd = len * 0.94f / nx, h = drop / ny;
                 rbox(c + along * (wd * (i - (nx - 1) / 2.0f)) + V3(0, -0.11f - h * (j + 0.5f), 0), {0.03f, h / 2, wd / 2}, a, M_SAIL, canvas);
             }
@@ -129,11 +133,81 @@ struct ShipGen : Gen {
             box({x - q, y0 + i * h, -q}, {x + q, y0 + (i + 1) * h, q}, M_WOOD, spar);
         }
     }
+    // The mainmast has snapped: a splintered stump on deck, the rest across the rail with its top in the sand.
+    void brokenMast() {
+        mast(0, D2, 11.2f, 0.32f);
+        for (V3 p : {V3(-0.12f, 0.7f, -0.10f), V3(0.10f, 0.35f, -0.12f), V3(-0.08f, 0.45f, 0.11f), V3(0.12f, 0.9f, 0.08f)})
+            box({p.x - 0.08f, 11.2f, p.z - 0.08f}, {p.x + 0.08f, 11.2f + p.y, p.z + 0.08f}, M_WOOD, spar * 1.3f);
+        const V3 rail(1.5f, 7.86f, 4.42f), foot(4.0f, 0.22f, 13.0f), d = norm(foot - rail);
+        const V3 top = rail - d * (3.8f / d.z);
+        const Q lie = axisAngle({0, 1, 0}, std::atan2(d.x, d.z)) * axisAngle({1, 0, 0}, -std::asin(d.y));
+        const int n = 9;
+        const float seg = len(foot - top) / n;
+        for (int i = 0; i < n; i++) {
+            float r = 0.29f - 0.012f * i;
+            w.addPiece(top + d * (seg * (i + 0.5f)), {r, r, seg / 2}, M_WOOD, jit(spar), lie);
+        }
+        // the crow's nest, burst open where it landed
+        {
+            const float x = 4.7f, y = w.land.height(4.7f, 14.5f), z = 14.5f, o = 1.0f;
+            for (int i = 0; i < 3; i++) box({x - o + i * 0.667f, y, z - o}, {x - o + (i + 1) * 0.667f, y + 0.15f, z + o}, M_WOOD, oak);
+            box({x - o, y + 0.15f, z + 0.9f}, {x + o, y + 0.85f, z + o}, M_WOOD, oak);
+            box({x + 0.9f, y + 0.15f, z - 0.9f}, {x + o, y + 0.85f, z + 0.9f}, M_WOOD, oak);
+            box({x - o, y + 0.15f, z}, {x - 0.9f, y + 0.55f, z + 0.9f}, M_WOOD, oak);
+            chest({x + 0.35f, y + 0.15f, z + 0.35f}, "IN THE FALLEN CROW'S NEST", 0.33f, 0.66f);
+        }
+        // a yard with what is left of its sail, spread on the sand
+        const float a = 1.45f;
+        const V3 along(std::sin(a), 0, std::cos(a)), aside(-std::cos(a), 0, std::sin(a)), c(9.5f, 0, 12.2f);
+        for (int i = 0; i < 3; i++) rbox(c + along * (2.3f * (i - 1)) + V3(0, 0.11f, 0), {0.11f, 0.11f, 1.15f}, a, M_WOOD, spar);
+        for (int i = 0; i < 5; i++)
+            for (int j = 0; j < 2 - (i == 1 || i == 4); j++)
+                rbox(c + along * (1.3f * (i - 2)) + aside * (0.72f + 1.15f * j) + V3(0, 0.035f, 0), {0.56f, 0.03f, 0.64f}, a + rng.r(-0.03f, 0.03f), M_SAIL, canvas);
+    }
     void barrel(float x, float y, float z) { rbox({x, y + 0.4f, z}, {0.27f, 0.4f, 0.27f}, rng.r(0, 1.5f), M_FURN, V3(0.40f, 0.26f, 0.13f)); }
     void cannon(float x, float side) {
         float z = side * (beam(x, 5.4f) - 0.95f);
         box({x - 0.3f, D1, z - 0.55f}, {x + 0.3f, D1 + 0.75f, z + 0.55f}, M_FURN, cabin);
         box({x - 0.17f, D1 + 0.75f, z - 0.9f + side * 0.45f}, {x + 0.17f, D1 + 1.1f, z + 0.9f + side * 0.45f}, M_FURN, iron);
+    }
+
+    void driftwood(float x, float z, float len) {
+        rbox({x, w.land.height(x, z) + 0.07f, z}, {len, 0.08f, rng.r(0.09f, 0.16f)}, rng.r(0, 3.14f), M_WOOD, V3(0.42f, 0.36f, 0.29f));
+    }
+    void palm(float x, float z, float s) {
+        V3 p(x, w.land.height(x, z) - 0.1f, z), lean(rng.r(-0.22f, 0.22f), 0, rng.r(-0.22f, 0.22f));
+        for (int i = 0; i < 6; i++) {
+            p += lean * (0.2f * i);
+            float r = (0.19f - 0.012f * i) * s;
+            box(p + V3(-r, 0, -r), p + V3(r, 0.95f * s, r), M_WOOD, V3(0.40f, 0.31f, 0.20f) * (i & 1 ? 0.85f : 1.0f));
+            p.y += 0.95f * s;
+        }
+        float a0 = rng.r(0, 1);
+        for (int i = 0; i < 8; i++) {  // each frond rises a little, then droops
+            Q turn = axisAngle({0, 1, 0}, a0 + i * 0.7853982f);
+            V3 c = p + V3(0, i & 1 ? 0.05f : 0, 0), leaf(0.17f, 0.30f, 0.09f);
+            w.addPiece(c + toM3(turn) * V3(0.62f * s, 0.10f, 0), {0.60f * s, 0.035f, 0.17f * s}, M_LEAF, jit(leaf, 0.2f), turn * axisAngle({0, 0, 1}, 0.18f));
+            w.addPiece(c + toM3(turn) * V3(1.66f * s, -0.10f * s, 0), {0.52f * s, 0.03f, 0.14f * s}, M_LEAF, jit(leaf, 0.2f), turn * axisAngle({0, 0, 1}, -0.52f));
+        }
+    }
+    // Lies upside down on the sand with a chest under it.
+    void rowboat(const V3& at, float yaw) {
+        const Q turn = axisAngle({0, 1, 0}, yaw);
+        const M3 R = toM3(turn);
+        V3 white(0.72f, 0.70f, 0.64f), blue(0.13f, 0.27f, 0.42f);
+        auto part = [&](V3 c, V3 h, const V3& col) { w.addPiece(at + R * c, h, M_WOOD, jit(col), turn); };
+        for (float s : {-1.0f, 1.0f})
+            for (int i = 0; i < 2; i++) {
+                part({-0.7f + 1.4f * i, 0.16f, s * 0.62f}, {0.7f, 0.16f, 0.035f}, blue);
+                part({-0.7f + 1.4f * i, 0.46f, s * 0.54f}, {0.68f, 0.14f, 0.035f}, white);
+            }
+        part({-1.43f, 0.30f, 0}, {0.03f, 0.30f, 0.56f}, blue);
+        part({1.43f, 0.30f, 0}, {0.03f, 0.30f, 0.50f}, blue);
+        part({1.62f, 0.32f, 0}, {0.16f, 0.26f, 0.32f}, white);
+        part({1.87f, 0.33f, 0}, {0.09f, 0.22f, 0.14f}, white);
+        for (int i = 0; i < 3; i++) part({0, 0.635f, 0.36f * (i - 1)}, {1.40f, 0.035f, 0.175f}, white * 0.9f);
+        part({0, 0.70f, 0}, {1.55f, 0.03f, 0.05f}, blue);
+        chest(at, "UNDER THE ROWING BOAT", 0.26f, 0.5f);
     }
 
     void build() {
@@ -142,6 +216,10 @@ struct ShipGen : Gen {
         ports.push_back({-15.0f, -13.8f, 11.0f, 12.0f, 0, true});
         ports.push_back({9.6f, 10.6f, 8.0f, 9.0f, 0, true});
         ports.push_back({-3.4f, -2.2f, 7.0f, 8.0f, 1, false});  // the way aboard
+        ports.push_back({0.7f, 2.4f, 7.5f, 8.0f, 1, false});    // where the mast came down on the rail
+        // The hole that sank her, ragged from row to row. It opens into the hold and can be walked through.
+        const float torn[5][2] = {{8.1f, 9.8f}, {7.5f, 10.3f}, {7.9f, 10.7f}, {7.3f, 10.2f}, {8.3f, 9.7f}};
+        for (int i = 0; i < 5; i++) ports.push_back({torn[i][0], torn[i][1], 1.5f + 0.5f * i, 2.0f + 0.5f * i, 1, false});
         planking();
 
         // ---- stern: planks across, with windows in the cabins
@@ -189,9 +267,7 @@ struct ShipGen : Gen {
         posts(D2, 11.0f, 0, 0.22f);
 
         // ---- masts, sails, bowsprit and flag
-        mast(0, D2, 22.4f, 0.32f);
-        sail(0, 0.27f, 14.6f, 10, 5.0f);
-        sail(0, 0.21f, 19.4f, 7.5f, 4.2f);
+        brokenMast();
         mast(11, D3, 20.5f, 0.27f);
         sail(11, 0.22f, 17.0f, 7.5f, 5.0f);
         mast(-11.4f, D3, 20.5f, 0.25f);
@@ -201,23 +277,10 @@ struct ShipGen : Gen {
             V3 d(std::cos(a), std::sin(a), 0), p(14.6f, D3 + 0.12f, 0);
             for (int i = 0; i < 4; i++) w.addPiece(p + d * (2.0f * (i + 0.5f)), {1.0f, 0.17f - 0.025f * i, 0.17f - 0.025f * i}, M_WOOD, jit(spar), axisAngle({0, 0, 1}, a));
         }
-        for (int i = 0; i < 3; i++) box({0.17f + i * 0.7f, 21.3f, -0.03f}, {0.17f + (i + 1) * 0.7f, 22.3f, 0.03f}, M_SAIL, V3(0.05f));
+        for (int i = 0; i < 3; i++) box({-11.24f + i * 0.7f, 19.4f, -0.03f}, {-11.24f + (i + 1) * 0.7f, 20.4f, 0.03f}, M_SAIL, V3(0.05f));
         for (float z : {-0.05f, 0.03f}) {  // skull and bones
-            box({1.0f, 21.8f, z}, {1.36f, 22.1f, z + 0.02f}, M_SAIL, canvas);
-            box({0.85f, 21.55f, z}, {1.5f, 21.65f, z + 0.02f}, M_SAIL, canvas);
-        }
-        // crow's nest
-        {
-            const float y = 20.0f, q = 0.2f, o = 1.0f;
-            box({-o, y, -o}, {o, y + 0.15f, -q}, M_WOOD, oak);
-            box({-o, y, q}, {o, y + 0.15f, o}, M_WOOD, oak);
-            box({-o, y, -q}, {-q, y + 0.15f, q}, M_WOOD, oak);
-            box({q, y, -q}, {o, y + 0.15f, q}, M_WOOD, oak);
-            for (float s : {-1.0f, 1.0f}) {
-                box({-o, y + 0.15f, s * 0.95f - 0.05f}, {o, y + 0.85f, s * 0.95f + 0.05f}, M_WOOD, oak);
-                box({s * 0.95f - 0.05f, y + 0.15f, -0.9f}, {s * 0.95f + 0.05f, y + 0.85f, 0.9f}, M_WOOD, oak);
-            }
-            chest({0, y + 0.15f, 0.56f}, "IN THE CROW'S NEST", 0.33f, 0.66f);
+            box({-10.4f, 19.9f, z}, {-10.04f, 20.2f, z + 0.02f}, M_SAIL, canvas);
+            box({-10.55f, 19.65f, z}, {-9.9f, 19.75f, z + 0.02f}, M_SAIL, canvas);
         }
         // figurehead
         box({16.2f, 7.0f, -0.18f}, {16.55f, 8.3f, 0.18f}, M_FURN, gold);
@@ -232,7 +295,6 @@ struct ShipGen : Gen {
         // ---- hiding places and cargo
         chest({-14.7f, D0, 0.9f}, "BEHIND A FALSE BULKHEAD IN THE HOLD");
         chest({12.6f, D0, 0}, "IN THE BOW OF THE HOLD");
-        chest({0.9f, 0, 0}, "UNDER THE KEEL", 0.36f, 0.78f);
         chest({12.8f, D1, 0}, "IN THE SAIL LOCKER");
         chest({-14.6f, D1, -1.8f}, "IN THE POWDER ROOM");
         chest({13.2f, D2, 0}, "IN THE FORECASTLE");
@@ -250,15 +312,11 @@ struct ShipGen : Gen {
         chair(-13.6f, D3, 1.2f, 0);
         for (float z : {-2.2f, 2.2f}) box({-15.6f, D4, z - 0.12f}, {-15.36f, D4 + 1.5f, z + 0.12f}, M_FURN, gold);
 
-        // ---- the dock: blocks under the keel, props, and scaffold stairs up to the main deck
-        for (float x = -13.5f; x < 14; x += 3) {
-            box({x - 0.4f, 0, -0.5f}, {x + 0.4f, 0.8f, 0.5f}, M_STONE, stone);
-            float z = 0.6f * beam(x, 1.2f);
-            if (z > 1.2f) for (float s : {-1.0f, 1.0f}) box({x - 0.2f, 0, s * z - 0.2f}, {x + 0.2f, 1.2f, s * z + 0.2f}, M_WOOD, spar);
-        }
+        // ---- the beach: the hull sits in banked-up sand (see terrain.h) with timbers against it and stairs up to the main deck
         for (float x : {-12.0f, -6.0f, 0.5f, 6.0f, 9.5f})
             for (float s : {-1.0f, 1.0f}) {
-                if (s > 0 && x < 0) continue;  // the stairs are here
+                if (s > 0 && (x < 0 || x == 0.5f)) continue;  // the stairs are here, and the fallen mast
+                if (s > 0 && x == 9.5f) x = 12;               // clear of the hole
                 float z0 = beam(x, 4) + 2.6f, z1 = beam(x, 4) + T / 2 + 0.08f, dy = 4.0f, dz = z0 - z1, L = std::sqrt(dy * dy + dz * dz);
                 w.addPiece({x, dy / 2, s * (z0 + z1) / 2}, {0.12f, L / 2, 0.12f}, M_WOOD, jit(spar), axisAngle({1, 0, 0}, -s * std::atan2(dz, dy)));
             }
@@ -280,8 +338,29 @@ struct ShipGen : Gen {
 
         for (int i = 0; i < 6; i++) { barrel(-14 + 0.8f * (i % 3) + rng.r(0, 0.2f), 0, 8.0f + 0.8f * (i / 3)); crate(11 + 1.1f * (i % 3), 0, 8.5f + 1.1f * (i / 3), rng.r(0.35f, 0.5f)); }
         for (int i = 0; i < 4; i++) box({4.5f, i * 0.25f, 9 + 0.3f * (i & 1)}, {9.5f, (i + 1) * 0.25f, 10 - 0.3f * (i & 1)}, M_WOOD, oak);  // timber
-        const V3 trees[] = {{-24, 0, -12}, {-10, 0, -20}, {8, 0, -18}, {24, 0, -12}, {28, 0, 8}, {-27, 0, 9}};
-        for (const V3& t : trees) tree(t.x + rng.r(-1.5f, 1.5f), t.z + rng.r(-1.5f, 1.5f), rng.r(1.0f, 1.4f));
+        for (int i = 0; i < 11; i++) {  // planks burst out of the hole
+            float x = rng.r(6.6f, 11.4f), z = rng.r(4.6f, 7.6f);
+            if (std::fabs(x - 9) < 0.8f) z += 1.2f;
+            rbox({x, w.land.height(x, z) + 0.06f, z}, {rng.r(0.3f, 0.7f), 0.07f, rng.r(0.1f, 0.22f)}, rng.r(0, 3.14f), M_WOOD, hull);
+        }
+        rock({7.0f, w.land.height(7, 5.4f) + 0.25f, 5.4f}, 0.75f);
+        rock({11.0f, w.land.height(11, 4.4f) + 0.2f, 4.4f}, 0.6f);
+        rowboat({14.8f, 0, 15.5f}, 0.5f);
+        for (const V3& t : {V3(-23, 0, 13), V3(21, 0, 5), V3(25, 0, 14), V3(-15, 0, 27), V3(9, 0, 29), V3(-30, 0, 24), V3(17, 0, 33), V3(-3, 0, 36)})
+            palm(t.x + rng.r(-1, 1), t.z + rng.r(-1, 1), rng.r(0.9f, 1.2f));
+        for (int i = 0; i < 16; i++) {  // timbers washed up along the tide line
+            float x = rng.r(-34, 38), z = -30;
+            while (w.land.shore(x, z) < 1) z += 0.5f;
+            z += rng.r(0, 5);
+            if (z > -9 && x > -20 && x < 19) z = -9.5f;
+            driftwood(x, z, rng.r(0.6f, 1.6f));
+        }
+        for (int i = 0; i < 7; i++) driftwood(rng.r(4, 24), rng.r(17, 24), rng.r(0.5f, 1.2f));
+        for (int i = 0; i < 9; i++) {  // rocks in the shallows
+            float x = rng.r(-45, 45), z = -40, s = rng.r(0.8f, 2.0f), out = rng.r(-9, -3);
+            while (w.land.shore(x, z) < out) z += 0.5f;
+            rock({x, w.land.height(x, z) + s * 0.4f, z}, s);
+        }
     }
 };
 

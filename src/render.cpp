@@ -181,6 +181,9 @@ bool Renderer::init(void* (*get)(const char*)) {
 
     glGenVertexArrays(1, &vaoNone);
     glGenVertexArrays(1, &vaoBox);
+    glGenVertexArrays(1, &vaoLand);
+    glGenBuffers(1, &vbLand);
+    glGenBuffers(1, &ibLand);
     glGenBuffers(1, &ubo);
     glGenBuffers(1, &vbBox);
     auto instanced = [](GLuint& vao, GLuint& vb, int vecs) {
@@ -201,6 +204,7 @@ bool Renderer::init(void* (*get)(const char*)) {
     pMesh = build("mesh", {MESH_VS}, {LIGHTING, MESH_FS});
     pMeshD = build("mesh depth", {MESH_VS}, {"void main() {}"});
     pGround = build("ground", {GROUND_VS}, {LIGHTING, GROUND_FS});
+    pWater = build("water", {GROUND_VS}, {LIGHTING, WATER_FS});
     pGroundD = build("ground depth", {GROUND_VS}, {"void main() {}"});
     pSky = build("sky", {TRI_VS}, {SKY_FS});
     pAO = build("ao", {TRI_VS}, {AO_FS});
@@ -253,6 +257,35 @@ bool Renderer::init(void* (*get)(const char*)) {
     glEnable(GL_DEPTH_TEST);
     sunDir = norm(V3(-0.62f, 0.50f, 0.66f));
     return ok;
+}
+
+// A grid over the land, fine near the middle and coarse towards the horizon. Its flat copy is the sea.
+void Renderer::setLand(const Terrain& t) {
+    landKind = t.kind;
+    const int n = t.kind ? 210 : 1;
+    const float far = t.kind ? 1200.0f : 420.0f;
+    std::vector<float> v;
+    std::vector<uint32_t> ix;
+    auto at = [&](int i) { float u = 2.0f * i / n - 1, a = std::fabs(u); return (n == 1 ? a * far : a * 62 + (far - 62) * std::pow(a, 9.0f)) * (u < 0 ? -1 : 1); };
+    for (int j = 0; j <= n; j++)
+        for (int i = 0; i <= n; i++) {
+            float x = at(i), z = at(j), e = 0.3f;
+            V3 nr = norm(V3(t.height(x - e, z) - t.height(x + e, z), 2 * e, t.height(x, z - e) - t.height(x, z + e)));
+            for (float f : {x, t.height(x, z), z, t.shore(x, z), nr.x, nr.y, nr.z, 0.0f}) v.push_back(f);
+        }
+    for (int j = 0; j < n; j++)
+        for (int i = 0; i < n; i++) {
+            uint32_t a = (uint32_t)(j * (n + 1) + i), b = a + 1, c = a + (uint32_t)n + 1, d = c + 1;
+            for (uint32_t k : {a, c, d, a, d, b}) ix.push_back(k);
+        }
+    landCount = (int)ix.size();
+    glBindVertexArray(vaoLand);
+    glBindBuffer(GL_ARRAY_BUFFER, vbLand);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(v.size() * 4), v.data(), GL_STATIC_DRAW);
+    vec4Attribs(2, 32, 0, 0);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibLand);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(ix.size() * 4), ix.data(), GL_STATIC_DRAW);
+    glBindVertexArray(vaoNone);
 }
 
 void Renderer::resize(int w, int h) {
@@ -347,11 +380,14 @@ void Renderer::boxes(const Prog& p, const M4& M, int first, int count) {
 void Renderer::geometry(const Scene& s, const M4& M, bool ground, bool shade) {
     const Prog& mesh = shade ? pMesh : pMeshD;
     if (ground) {
-        const Prog& g = shade ? pGround : pGroundD;
-        glUseProgram(g.id);
-        glUniformMatrix4fv(g.M, 1, 0, M.m);
-        glBindVertexArray(vaoNone);
-        glDrawArrays(GL_TRIANGLES, 0, 6);
+        glBindVertexArray(vaoLand);
+        for (int sea = s.land.kind ? 1 : 0; sea >= 0; sea--) {
+            const Prog& g = !shade ? pGroundD : sea ? pWater : pGround;
+            glUseProgram(g.id);
+            glUniformMatrix4fv(g.M, 1, 0, M.m);
+            glUniform4f(g.k, (float)sea, 0, 0, 0);
+            glDrawElements(GL_TRIANGLES, landCount, GL_UNSIGNED_INT, nullptr);
+        }
     }
     int solid = (int)s.boxes.size() - s.windows;
     boxes(shade ? pBox : pBoxD, M, 0, solid);
@@ -387,12 +423,13 @@ bool Renderer::project(const V3& p, float& x, float& y) const {
 }
 
 void Renderer::draw(const Scene& s, bool toScreen) {
+    if (s.land.kind != landKind) setLand(s.land);
     // ---- per-frame data
     pollTimer();
     bool timing = gpuTimer && qHead - qTail < 4;
     if (timing) glBeginQuery(GL_TIME_ELAPSED, query[qHead & 3]);
     FrameUBO u{};
-    M4 P = perspective(s.cam.fov, (float)W / H, 0.08f, 700);
+    M4 P = perspective(s.cam.fov, (float)W / H, 0.08f, 1800);
     u.V = lookAt(s.cam.pos, s.cam.pos + s.cam.dir, {0, 1, 0});
     u.VP = lastVP = mul(P, u.V);
     u.iVP = inverse(u.VP);
@@ -402,8 +439,8 @@ void Renderer::draw(const Scene& s, bool toScreen) {
     auto set = [](float* d, V3 v, float w) { d[0] = v.x; d[1] = v.y; d[2] = v.z; d[3] = w; };
     int nl = std::min<int>(16, (int)s.lights.size());
     set(u.cam, s.cam.pos, 0);
-    set(u.sunDir, sunDir, 0);
-    set(u.sunCol, V3(3.7f, 2.45f, 1.45f), 0);
+    set(u.sunDir, sunDir, (float)s.land.kind);
+    set(u.sunCol, V3(3.7f, 2.45f, 1.45f), s.land.sea());
     set(u.misc, V3(s.time, (float)rW, (float)rH), (float)nl);
     set(u.proj, V3(P.m[0], P.m[5], P.m[10]), P.m[14]);
     for (int i = 0; i < nl; i++) { set(u.lp[i], s.lights[i].pos, s.lights[i].radius); set(u.lc[i], s.lights[i].color, s.lights[i].soft); }
