@@ -15,7 +15,7 @@ CXXFLAGS += -std=c++20 -ffast-math -fno-finite-math-only -Wall -Wextra $(THREADS
 SDL_CFLAGS := $(shell sdl2-config --cflags)
 # -mwindows would hide everything the program prints
 SDL_LIBS   := $(filter-out -mwindows,$(shell sdl2-config --libs))
-SRC      := main physics site mansion lighthouse ship render audio
+SRC      := main physics site mansion lighthouse ship conservatory render audio
 OBJ      := $(SRC:%=build/%.o)
 # On Windows the program file gets an icon too, if the tool for it is there.
 ifeq ($(OS),Windows_NT)
@@ -36,11 +36,11 @@ build/icon.res.o: assets/icon.rc assets/icon.ico
 	@mkdir -p build
 	windres -I assets -O coff $< -o $@
 
-build/physics_test$(EXE): tests/physics_test.cpp build/physics.o build/site.o build/mansion.o build/lighthouse.o build/ship.o
+build/physics_test$(EXE): tests/physics_test.cpp build/physics.o build/site.o build/mansion.o build/lighthouse.o build/ship.o build/conservatory.o
 	$(CXX) $(CXXFLAGS) $^ -o $@
 
 # Four seeds of every part, six at a time.
-PARTS := bombard floors stairs walk lighthouse ship coast
+PARTS := bombard floors stairs walk lighthouse ship conservatory coast
 test: build/physics_test$(EXE)
 	@for p in $(PARTS); do for s in 1 2 3 4; do echo $$s $$p; done; done | xargs -P 6 -L 1 sh -c \
 	  './build/physics_test $$0 $$1 > build/test-$$1-$$0.txt; r=$$?; cat build/test-$$1-$$0.txt; exit $$r'

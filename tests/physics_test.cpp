@@ -169,6 +169,52 @@ static void shipTest(uint32_t seed) {
           {-3.0f, 0, 4.2f, "comes back up"}});
     check(attachedCount(w) > w.origPieces - 60, "walking alone does not damage it");
 }
+// Walks the conservatory, and checks that the fountain drains and the glass breaks without taking the dome down.
+static void conservatoryTest(uint32_t seed) {
+    World w;
+    Site m;
+    buildSite(w, m, CONSERVATORY, seed, 7);
+    printf("  pieces %d, hiding places %zu\n", attachedCount(w), m.spots.size());
+    supported(w);
+    auto at = [](float deg, float r, float y, const char* what = nullptr) { float a = deg * 0.01745329f; return Stop{std::sin(a) * r, std::cos(a) * r, y, what}; };
+    for (int side : {1, -1}) {
+        const char* name = side > 0 ? "right" : "left";
+        std::vector<Stop> up{{0, 8.8f, 0, nullptr}, {0, 5, 0.45f, "enters the front door"}, at(side * 20.0f, 2.6f, 0.45f), at(side * 60.0f, 2.6f, 0.45f), at(side * 90.0f, 3.0f, 0.45f), at(side * 102.0f, 4.4f, 0.45f)};
+        for (int k = 0; k < 15; k++) up.push_back(at(side * (107.5f + 5 * k), 4.4f, 0.45f + 0.25f * (k + 1), k == 14 ? "climbs the stairs" : nullptr));
+        up.push_back(at(180, 5.6f, 4.2f, "steps onto the gallery"));
+        for (int k = 1; k <= 24; k++) up.push_back(at(180 + side * k * 15.0f, 5.6f, 4.2f, k == 24 ? "walks right round it" : nullptr));
+        up.push_back(at(180, 4.4f, 4.2f));
+        for (int k = 14; k >= 0; k--) up.push_back(at(side * (107.5f + 5 * k), 4.4f, 0.45f + 0.25f * (k + 1)));
+        up.push_back(at(side * 98.0f, 4.5f, 0.45f, "comes back down"));
+        route(w, name, {0, 0, 12}, up);
+        route(w, name, {side * 3.0f, 0.45f, 0}, {{side * 8.0f, 0, 0.45f, "goes into the wing"}, {side * 14.4f, 0, 0.45f, nullptr}, {side * 17.5f, 0, 0, "and out of the end door"}, {side * 12.0f, 0, 0.45f, "and back in"}});
+    }
+    route(w, "fountain", {0, 0.45f, 4}, {{0.9f, 0.9f, 0.45f, "wades in the fountain"}}, true);
+    check(attachedCount(w) > w.origPieces - 60, "walking alone does not damage it");
+
+    check(w.full(0) && w.full(1) && w.full(2), "the fountain is full");
+    int splashes = 0, panes = 0, iron = 0;
+    auto count = [&] { panes = iron = 0; for (int i = 0; i < w.origPieces; i++) if (w.P[i].body == 0) { panes += w.P[i].mat == M_GLASS; iron += w.P[i].mat == M_STEEL && w.P[i].pos.y > 7; } };
+    w.fireBall({0, 1.6f, 5}, norm(V3(0, 0.7f, 1.8f) - V3(0, 1.6f, 5)) * 52, 0.24f, 1);
+    for (int i = 0; i < 200; i++) { w.step(1 / 60.0f); for (auto& e : w.events) splashes += e.type == EV_SPLASH; }
+    check(!w.full(0) && splashes > 0, "it drains when its rim is broken");
+
+    buildSite(w, m, CONSERVATORY, seed, 7);
+    count();
+    int p0 = panes, i0 = iron;
+    w.fireBall({3, 2, 30}, norm(V3(1.5f, 9.5f, 6) - V3(3, 2, 30)) * 52, 0.24f, 1);
+    for (int i = 0; i < 400; i++) w.step(1 / 60.0f);
+    count();
+    printf("  one ball through the dome: %d of %d panes, %d of %d pieces of its ironwork\n", p0 - panes, p0, i0 - iron, i0);
+    check(iron > i0 * 0.85f, "the dome stands after one ball");
+    w.fireBall({3, 2, 30}, norm(V3(1.5f, 6.5f, 7) - V3(3, 2, 30)) * 52, 0.24f, 2);
+    for (int i = 0; i < 400; i++) w.step(1 / 60.0f);
+    int p1 = panes, i1 = iron;
+    count();
+    printf("  then a shell: %d more panes, %d more pieces of ironwork\n", p1 - panes, i1 - iron);
+    check(p1 - panes > 8, "a shell blows out the glass around it");
+    check(iron > i0 * 0.5f, "and most of the dome still stands");
+}
 // Iron balls bounce off a bell until it has had enough; shot off its mounting it falls whole.
 static void bellTest(int kind, uint32_t seed) {
     World w;
@@ -223,7 +269,8 @@ static void floorTest(uint32_t seed) {
     static const std::vector<V3> spots[KINDS] = {
         {{1.8f, 1.2f, 3}, {-5, 1.2f, 2.8f}, {-9.5f, 1.2f, 3}, {5, 4.9f, 1.5f}, {-5, 4.9f, 2.5f}, {9.5f, 4.9f, 2.6f}, {-13, 4.9f, 0.4f}, {-3.5f, 8.6f, 0.2f}, {10.4f, 8.6f, 0}, {0, 4.9f, 7}},
         {{-6.8f, 0.9f, 1.4f}, {-6.8f, 4.5f, 1}, {-6.8f, 8.1f, 1}, {-6.8f, 11.7f, 1}, {-4.7f, 15.3f, 0.6f}, {-2.6f, 15.3f, 0}, {8, 1.2f, 0.2f}, {8, 4.9f, -1}},
-        {{5, 1.4f, 1.2f}, {-7.2f, 1.4f, 1.2f}, {0, 4.2f, 1.3f}, {7.5f, 4.2f, 0}, {-3, 7, 0}, {3.5f, 7, 1.8f}, {-11, 7, 1}, {-10.5f, 9.8f, 0.5f}, {9.6f, 9.8f, 0}, {-14, 12.6f, 1}}};
+        {{5, 1.4f, 1.2f}, {-7.2f, 1.4f, 1.2f}, {0, 4.2f, 1.3f}, {7.5f, 4.2f, 0}, {-3, 7, 0}, {3.5f, 7, 1.8f}, {-11, 7, 1}, {-10.5f, 9.8f, 0.5f}, {9.6f, 9.8f, 0}, {-14, 12.6f, 1}},
+        {{0, 0.45f, 3.2f}, {3, 0.45f, -0.5f}, {-11, 0.45f, 0}, {12, 0.45f, 0}, {0, 4.2f, 5.7f}, {5.6f, 4.2f, 0}, {-4, 4.2f, 4}, {0, 4.2f, -5.8f}}};
     for (int kind = 0; kind < KINDS; kind++)
         for (int ammo = 1; ammo <= 2; ammo++) {
             Rng r(seed * 31 + ammo);
@@ -332,6 +379,7 @@ int main(int argc, char** argv) {
     if (want("stairs")) stairTest(seed);
     if (want("lighthouse")) { lighthouseTest(seed); bellTest(LIGHTHOUSE, seed); }
     if (want("ship")) { shipTest(seed); bellTest(SHIP, seed); }
+    if (want("conservatory")) conservatoryTest(seed);
     if (want("floors")) floorTest(seed);
     if (want("coast")) coastTest(seed);
     if (want("bombard")) bombardTest(seed);

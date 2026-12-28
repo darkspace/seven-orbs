@@ -14,7 +14,7 @@
 #include "vmath.h"
 
 enum Mat : uint8_t {
-    M_BRICK, M_STONE, M_PLASTER, M_WOOD, M_FLOOR, M_ROOF, M_GLASS, M_FURN, M_COLUMN, M_CHEST, M_LEAF, M_IRON, M_STAIR, M_BELL, M_SAIL, M_CAR, M_RUBBER, M_COUNT
+    M_BRICK, M_STONE, M_PLASTER, M_WOOD, M_FLOOR, M_ROOF, M_GLASS, M_FURN, M_COLUMN, M_CHEST, M_LEAF, M_IRON, M_STAIR, M_BELL, M_SAIL, M_CAR, M_RUBBER, M_STEEL, M_WATER, M_COUNT
 };
 struct MatInfo {
     float density;     // kg/m^3
@@ -78,6 +78,9 @@ struct Bell {
     float quiet = 0;   // seconds before it can be struck again
 };
 
+// Water stands in it until a piece of the rim is lost. Things pass through water, so it is kept out of the grid.
+struct Basin { std::vector<int> rim, water; };
+
 static constexpr int FLOOR_HOLD = 3;  // blows a floorboard takes: an iron ball counts as one, a close shell as two
 
 struct World {
@@ -87,6 +90,7 @@ struct World {
     // building
     int addPiece(const V3& c, const V3& half, Mat m, uint32_t color, const Q& q = Q());
     void removeOverlaps(Mat victim, float depth);
+    bool full(int k) const { return !basins[k].water.empty() && P[basins[k].water[0]].body == 0; }
     void addBell(const std::vector<int>& metal, const std::vector<int>& inside);
     void finishBuild();  // adjacency + structural calibration
 
@@ -101,11 +105,13 @@ struct World {
     bool attached(int id) const { return P[id].body == 0; }
 
     Terrain land;
+    float brittle = 0;     // chance that a pane takes its neighbours with it; blasts then reach further through glass
     float reserve = 4.5f;  // how many times its normal load a piece can carry
     std::vector<Piece> P;
     std::vector<Body> B;
     std::vector<Event> events;
     std::vector<Bell> bells;
+    std::vector<Basin> basins;
     int origPieces = 0, unsupportedAtBuild = 0;
     struct Stats { int active = 0, bodies = 0, contacts = 0, attached = 0; double msStep = 0, msStruct = 0, msPairs = 0, msNarrow = 0, msSolve = 0; } stats;
 

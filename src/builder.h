@@ -321,6 +321,22 @@ struct Gen {
             y += h;
         }
     }
+    void palm(V3 p, float s, float most) {
+        V3 lean(rng.r(-most, most), 0, rng.r(-most, most));
+        for (int i = 0; i < 6; i++) {
+            p += lean * (0.2f * i);
+            float r = (0.19f - 0.012f * i) * s;
+            box(p + V3(-r, 0, -r), p + V3(r, 0.95f * s, r), M_WOOD, V3(0.40f, 0.31f, 0.20f) * (i & 1 ? 0.85f : 1.0f));
+            p.y += 0.95f * s;
+        }
+        float a0 = rng.r(0, 1);
+        for (int i = 0; i < 8; i++) {  // each frond rises a little, then droops
+            Q turn = axisAngle({0, 1, 0}, a0 + i * 0.7853982f);
+            V3 c = p + V3(0, i & 1 ? 0.05f : 0, 0), leaf(0.17f, 0.30f, 0.09f);
+            w.addPiece(c + toM3(turn) * V3(0.62f * s, 0.10f, 0), {0.60f * s, 0.035f, 0.17f * s}, M_LEAF, jit(leaf, 0.2f), turn * axisAngle({0, 0, 1}, 0.18f));
+            w.addPiece(c + toM3(turn) * V3(1.66f * s, -0.10f * s, 0), {0.52f * s, 0.03f, 0.14f * s}, M_LEAF, jit(leaf, 0.2f), turn * axisAngle({0, 0, 1}, -0.52f));
+        }
+    }
     void hedge(float x0, float x1, float z0, float z1) {
         bool ax = x1 - x0 > z1 - z0;
         auto c = cuts(ax ? x0 : z0, ax ? x1 : z1, 1.0f, 0);

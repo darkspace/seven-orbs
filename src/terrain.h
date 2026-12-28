@@ -3,12 +3,13 @@
 #include <algorithm>
 #include <cmath>
 
-enum { LAWN, CAPE, BEACH };
+enum { LAWN, CAPE, BEACH, GARDEN };
 
 struct Terrain {
     static constexpr float TOP = 2.2f;  // nothing is higher than this
     int kind = LAWN;
 
+    bool coast() const { return kind == CAPE || kind == BEACH; }  // the others are flat
     float sea() const { return kind == CAPE ? -3.0f : kind == BEACH ? -0.9f : -100.0f; }
     static float ease(float a, float b, float v) { float t = std::min(1.0f, std::max(0.0f, (v - a) / (b - a))); return t * t * (3 - 2 * t); }
 
@@ -27,7 +28,7 @@ struct Terrain {
     }
 
     float height(float x, float z) const {
-        if (kind == LAWN) return 0;
+        if (!coast()) return 0;
         float d = shore(x, z);
         if (kind == CAPE) return d >= 3 ? 0 : d <= -1 ? std::max(-6.0f, -3 + d) : d > 0 ? -3 + 3 * ease(0, 3, d) : -3 + d;
         float a = sea() + 0.15f * d, k = std::max(0.3f - std::fabs(a), 0.0f) / 0.3f;

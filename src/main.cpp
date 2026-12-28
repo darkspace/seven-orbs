@@ -154,6 +154,7 @@ struct Game {
             case M_CAR: case M_RUBBER: return {0.35f, 0.34f, 0.33f};
             case M_LEAF: return {0.20f, 0.28f, 0.10f};
             case M_ROOF: return {0.42f, 0.43f, 0.47f};
+            case M_STEEL: return {0.74f, 0.74f, 0.72f};
             default: return {0.62f, 0.58f, 0.53f};
         }
     }
@@ -175,6 +176,12 @@ struct Game {
                 }
                 case EV_BREAK:
                     if (e.mat == M_SAIL) { dust(e.pos, 1, 0.5f, 1.5f, dustColor(e.mat), 0.25f, 1.2f); sound(S_WOOD2, e.pos, 0.12f, 1.6f); break; }
+                    if (e.mat == M_STEEL) {  // iron rings and sparks
+                        dust(e.pos, 1, 0.35f, 2, dustColor(e.mat), 0.3f, 1.2f);
+                        sparks(e.pos, 6, 0.05f, 6, V3(4, 2.4f, 0.9f), 0.5f, 9);
+                        sound(S_BELL, e.pos, 0.16f, 2.6f);
+                        break;
+                    }
                     dust(e.pos, 3, 0.55f, 2.2f, dustColor(e.mat), 0.42f, 1.8f);
                     sound(e.mat == M_FLOOR || e.mat == M_WOOD || e.mat == M_FURN || e.mat == M_CHEST || e.mat == M_STAIR ? (rng.f() < 0.5f ? S_WOOD1 : S_WOOD2) : (Sfx)(S_CRACK1 + rng.i(3)), e.pos, 0.55f);
                     break;
@@ -271,7 +278,7 @@ struct Game {
     V3 ashore(V3 p) const {
         const Terrain& t = world.land;
         const float want = t.kind == CAPE ? 2.6f : -2.0f, e = 0.1f;
-        for (int i = 0; i < 40 && t.kind; i++) {
+        for (int i = 0; i < 40 && t.coast(); i++) {
             float d = t.shore(p.x, p.z);
             if (d >= want) break;
             V3 g((t.shore(p.x + e, p.z) - d) / e, 0, (t.shore(p.x, p.z + e) - d) / e);
@@ -359,6 +366,14 @@ struct Game {
         world.step(dt);
         if (flags.size() < world.P.size()) flags.resize(world.P.size(), 0);
         handleEvents();
+        for (const Site::Jet& j : site.jets) {  // fountains
+            if (!world.full(j.basin)) continue;
+            for (int i = 0; i < 2 && parts.size() < 2000; i++) {
+                float a = rng.r(0, 6.283f);
+                V3 out(std::sin(a), 0, std::cos(a));
+                sparks(j.pos + out * j.r, 1, 0.055f, 0.35f, V3(0.42f, 0.50f, 0.58f), j.up > 1 ? 0.95f : 0.55f, 9, out * 0.35f + V3(0, j.up, 0));
+            }
+        }
         updateOrbs(dt);
         for (size_t i = 0; i < parts.size();) {
             Particle& p = parts[i];
@@ -492,11 +507,13 @@ struct Game {
             }
         for (auto& [l, t] : flashes) { Light q = l; q.color = q.color * std::min(1.0f, t * 6); s.lights.push_back(q); }
 
-        if (site.lamp >= 0 && world.attached(site.lamp)) {  // the lighthouse lamp, until it is knocked down
-            const V3& l = world.P[site.lamp].pos;
-            s.parts.push_back({l, 2.6f, 0.40f, 0.28f, 0.13f, 0, 0, 0, 1, 1});
-            s.parts.push_back({l, 0.8f, 0.9f, 0.7f, 0.4f, 0, 0, 0, 1, 1});
-            s.lights.push_back({l, 12, V3(5.0f, 3.5f, 1.8f), 2.5f});
+        for (int id : site.lamps) {  // lamps, until they are knocked down
+            if (!world.attached(id)) continue;
+            const V3& l = world.P[id].pos;
+            const float k = site.glow;
+            s.parts.push_back({l, 2.6f * k, 0.40f * k, 0.28f * k, 0.13f * k, 0, 0, 0, 1, 1});
+            s.parts.push_back({l, 0.8f * k, 0.9f, 0.7f, 0.4f, 0, 0, 0, 1, 1});
+            s.lights.push_back({l, 12 * std::sqrt(k), V3(5.0f, 3.5f, 1.8f), 2.5f});
         }
         drawPlayer(s);
         // A lantern so rooms can be explored.
@@ -664,7 +681,7 @@ static int capture(Game& g, Renderer& R, const std::string& dir, uint32_t seed) 
     shot("02_play");
     int k = 0;
     // Fire at walls, then hunt down each orb the way a player using the sense would.
-    static const V3 aims[KINDS][3] = {{{5.8f, 3.4f, 5}, {-11.5f, 6.5f, 9}, {11.5f, 3, 9}}, {{-6, 5, 3.6f}, {7, 3, 3.5f}, {-6, 13, 3}}, {{6, 5, 4}, {-12, 9, 4}, {1, 6, 4.5f}}};
+    static const V3 aims[KINDS][3] = {{{5.8f, 3.4f, 5}, {-11.5f, 6.5f, 9}, {11.5f, 3, 9}}, {{-6, 5, 3.6f}, {7, 3, 3.5f}, {-6, 13, 3}}, {{6, 5, 4}, {-12, 9, 4}, {1, 6, 4.5f}}, {{-3.5f, 5, 6}, {11, 3.4f, 2.6f}, {0.8f, 10.5f, 5}}};
     for (V3 p : aims[g.kind]) {
         lookAtPoint(p);
         g.ammo = k == 1 ? 2 : 1;
@@ -697,6 +714,18 @@ static int capture(Game& g, Renderer& R, const std::string& dir, uint32_t seed) 
         stand({19, 0, 23}, {-3, 6, 0}, "19_outside");
         stand({-17, 0, 14}, {-24, -1, -14}, "24_cliff");
         stand({-2.6f, 15.3f, 0}, {30, 0, -28}, "25_from_the_gallery");
+    } else if (g.kind == CONSERVATORY) {
+        stand({0, 0, 13}, {0, 4.5f, 5}, "10_door");
+        stand({0, 0.45f, 6.2f}, {0, 3.6f, 0}, "11_fountain");
+        stand({-3.2f, 0.45f, 2.2f}, {2.2f, 3.4f, -4.2f}, "12_stairs");
+        stand({0, 4.2f, -5.9f}, {0, 3.4f, 4}, "13_gallery");
+        stand({2.2f, 0.45f, 3.4f}, {-0.6f, 11, -0.8f}, "15_dome_from_below");
+        stand({7.6f, 0.45f, 0}, {15, 2.4f, 0}, "16_flower_house");
+        stand({-7.6f, 0.45f, 0}, {-15, 2.4f, 0}, "17_orangery");
+        stand({15, 0, 17}, {0, 6, 0}, "19_outside");
+        stand({24, 0, 5}, {10, 3, 0}, "22_wing_end");
+        stand({-13, 0, -13}, {0, 6, 0}, "23_from_behind");
+        stand({4.2f, 0, 18.5f}, {8, 0.8f, 13}, "24_flower_bed");
     } else if (g.kind == SHIP) {
         stand({-16, 0, 13}, {-6, 5, 5}, "10_scaffold");
         stand({-1.5f, 7, 3}, {7, 8.6f, 0.5f}, "11_main_deck");
@@ -733,6 +762,7 @@ static int capture(Game& g, Renderer& R, const std::string& dir, uint32_t seed) 
         stand({6.5f, 4.9f, 3.5f}, {5, 5.6f, -3}, "13_bedroom");
     }
     if (g.kind == LIGHTHOUSE) stand({5, 4.9f, -1.8f}, {9, 5.8f, 0.4f}, "17_loft");
+    if (g.kind == CONSERVATORY) stand({-2.6f, 0.45f, 0.4f}, {3.8f, 3.6f, 3.4f}, "11_from_inside");
     if (g.kind == SHIP) stand({-1.2f, 4.2f, 1.2f}, {7, 5.2f, 2.6f}, "15_gun_deck");
     if (g.kind == MANSION) lookAtPoint({5.5f, 6.0f, -3.4f});
     g.reload = 0; g.ammo = 1; g.aim(); g.fire();
@@ -795,7 +825,7 @@ struct PadTest {
         auto tap = [&](int at, int btn) { if (f == at) SDL_JoystickSetVirtualButton(j, btn, 1); if (f == at + 4) SDL_JoystickSetVirtualButton(j, btn, 0); };
         if (f == 5) { axis(PAD_LT, -32768); axis(PAD_RT, -32768); check(g.padUi, "gamepad detected, prompts switched"); }
         tap(6, SDL_CONTROLLER_BUTTON_DPAD_LEFT);
-        if (f == 9) check(g.kind == SHIP && g.state == Game::TITLE, "D-pad chooses another structure");
+        if (f == 9) check(g.kind == KINDS - 1 && g.state == Game::TITLE, "D-pad chooses another structure");
         tap(11, SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
         if (f == 14) check(g.kind == MANSION, "and back again");
         tap(16, PAD_A);
@@ -841,7 +871,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed = (uint32_t)strtoul(argv[++i], nullptr, 10);
         else if (!strcmp(argv[i], "--structure") && i + 1 < argc) {
             for (kind = 0, i++; kind < KINDS && strcmp(argv[i], kKind[kind].arg);) kind++;
-            if (kind == KINDS) { printf("--structure takes mansion, lighthouse or ship\n"); return 1; }
+            if (kind == KINDS) { printf("--structure takes mansion, lighthouse, ship or conservatory\n"); return 1; }
         }
         else if (!strcmp(argv[i], "--windowed")) windowed = true;
         else if (!strcmp(argv[i], "--size") && i + 1 < argc && sscanf(argv[i + 1], "%dx%d", &winW, &winH) == 2) { i++; windowed = true; }

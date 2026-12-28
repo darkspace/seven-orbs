@@ -3,12 +3,13 @@
 **[Play it in your browser](https://darkspace.github.io/seven-orbs/)** (desktop, with a mouse and keyboard or a gamepad)
 
 Walk through a mansion with a cannon on your shoulder and knock it down to find the seven orbs hidden inside.
-There is also a lighthouse on a headland with its keeper's cottage, and a pirate ship wrecked on a beach: choose on the title screen.
+There is also a lighthouse on a headland with its keeper's cottage, a pirate ship wrecked on a beach, and a glass conservatory in a formal garden: choose on the title screen.
 C++20 and OpenGL, with its own destruction physics. No game engine. Runs on Linux, on Windows and in a web browser.
 
-| | | |
-|---|---|---|
-| ![Mansion](screenshots/mansion.jpg) | ![Lighthouse](screenshots/lighthouse.jpg) | ![Pirate ship](screenshots/ship.jpg) |
+| | |
+|---|---|
+| ![Mansion](screenshots/mansion.jpg) | ![Lighthouse](screenshots/lighthouse.jpg) |
+| ![Shipwreck](screenshots/ship.jpg) | ![Conservatory](screenshots/conservatory.jpg) |
 
 ## Run
 
@@ -42,7 +43,7 @@ Every push to `main` also builds it and updates the page linked above (`.github/
 It needs a desktop browser with WebGL 2 and a mouse and keyboard or gamepad. `index.html?structure=ship&seed=42` picks a layout.
 Physics runs on one thread there, so very large collapses are slower than in the native game.
 
-Options: `--windowed`, `--size 1600x900`, `--structure mansion|lighthouse|ship`, `--seed 42` (same seed, same layout).
+Options: `--windowed`, `--size 1600x900`, `--structure mansion|lighthouse|ship|conservatory`, `--seed 42` (same seed, same layout).
 
 ## Controls
 
@@ -86,7 +87,7 @@ fourth breaks it, and a shell counts as two. Shoot away what it hangs from and i
 | `src/site.cpp` | The list of structures; hides the orbs |
 | `src/terrain.h` | The shape of the headland and the beach, and sea level |
 | `src/builder.h` | Walls, floors, roofs, stairs, furniture, chests and bells shared by all structures |
-| `src/mansion.cpp`, `src/lighthouse.cpp`, `src/ship.cpp` | The layout of each structure |
+| `src/mansion.cpp`, `src/lighthouse.cpp`, `src/ship.cpp`, `src/conservatory.cpp` | The layout of each structure |
 | `src/main.cpp` | Game rules, cannon, effects, HUD, input |
 | `src/render.cpp`, `src/shaders.h` | Renderer and GLSL |
 | `src/audio.cpp` | Synthesised sound effects |

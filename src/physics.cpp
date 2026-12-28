@@ -20,6 +20,8 @@ const MatInfo kMat[M_COUNT] = {
     /* SAIL    */ {90, 150, 1, 6.0f, false, 0.8f, 0.60f},
     /* CAR     */ {700, 1500, 5, 2.0f, false, 0.4f, 0.55f},
     /* RUBBER  */ {600, 1500, 5, 1.0f, false, 0.9f, 0.90f},
+    /* STEEL   */ {2600, 5000, 8, 5.0f, true, 0.4f, 0.90f},  // painted ironwork, partly hollow
+    /* WATER   */ {100, 1e9f, 0, 3.0f, false, 0.4f, 0.00f},
 };
 
 // How hard the cannon hits: the weight of a ball, what it knocks loose, how fast rubble flies and the size
@@ -48,6 +50,8 @@ void World::clear() {
     cacheOld.clear(); cacheNew.clear(); table.clear();
     hitJ.clear(); hitList.clear();
     dirty = false; structWait = 0; origPieces = 0;
+    basins.clear();
+    brittle = 0;
 }
 
 // ---------------------------------------------------------------- pieces and grid
@@ -247,6 +251,7 @@ void World::shatter(int id, const V3& v, float spread) {
     Piece src = P[id];
     P[id].body = -1;
     if (id >= origPieces) freePieces.push_back(id);
+    if (src.mat == M_WATER) { events.push_back({EV_SPLASH, src.pos, 1500, src.mat, v}); return; }
     if (src.mat == M_GLASS) { events.push_back({EV_GLASS, src.pos, len(src.half), src.mat, v}); return; }
     events.push_back({EV_BREAK, src.pos, src.mass, src.mat, v});
     if (src.mat == M_LEAF) return;
@@ -541,6 +546,7 @@ void World::finishBuild() {
         p.adjCount = (int)edges.size() - p.adjStart;
     }
     solveStructure(true);
+    for (int i = 0; i < origPieces; i++) if (P[i].mat == M_WATER) gridRemove(i);
     dirty = false;
 }
 
@@ -555,6 +561,11 @@ void World::solveStructure(bool calibrate) {
     using QN = std::pair<float, int>;
     std::priority_queue<QN, std::vector<QN>, std::greater<QN>> pq;
     int attachedCount = 0;
+    for (const Basin& b : basins) {  // drain the broken ones
+        bool holds = true;
+        for (int i : b.rim) holds &= P[i].body == 0;
+        for (size_t k = 0; k < b.water.size() && !holds; k++) if (P[b.water[k]].body == 0) shatter(b.water[k], V3(), 0);
+    }
     for (int i = 0; i < n; i++) {
         if (P[i].body != 0) continue;
         attachedCount++;
@@ -625,6 +636,7 @@ void World::solveStructure(bool calibrate) {
         std::vector<int> solid;
         for (int i : fall) {
             if (P[i].mat == M_GLASS) { P[i].body = -1; events.push_back({EV_GLASS, P[i].pos, len(P[i].half), M_GLASS, V3()}); }
+            else if (P[i].mat == M_WATER) { P[i].body = -1; events.push_back({EV_SPLASH, P[i].pos, 1500, M_WATER, V3()}); }
             else solid.push_back(i);
         }
         clusterize(solid, 3, 14, V3(), V3(), V3());
@@ -692,6 +704,13 @@ void World::sweepBall(int bi, float dt) {
     std::vector<int> hits;
     for (int k = 0; k < n; k++) {
         p += B[bi].v * (dt / n);
+        for (const Basin& b : basins)
+            for (int id : b.water) {
+                const Piece& q = P[id];
+                if (B[bi].wet || q.body != 0 || p.x < q.mn.x || p.x > q.mx.x || p.z < q.mn.z || p.z > q.mx.z || p.y < q.mn.y || p.y > q.mx.y) continue;
+                B[bi].wet = true;
+                events.push_back({EV_SPLASH, V3(p.x, q.mx.y, p.z), 3000, M_WATER, V3()});
+            }
         hits.clear();
         queryGrid(p - V3(r), p + V3(r), [&](int id) {
             V3 nn, pt;
@@ -755,6 +774,11 @@ void World::sweepBall(int bi, float dt) {
             Mat mat = q.mat;
             int as = q.adjStart, ac = q.adjCount;
             shatter(id, v * (0.32f * IMPACT), 1.5f + 2 * power * IMPACT);
+            if (mat == M_GLASS && brittle > 0)
+                for (int e = 0; e < ac; e++) {
+                    int o = edges[as + e].to;
+                    if (P[o].mat == M_GLASS && P[o].body == 0 && rng.f() < brittle) shatter(o, v * 0.2f, 1);
+                }
             if (mat != M_GLASS)
                 for (int e = 0; e < ac; e++) {
                     int o = edges[as + e].to;
@@ -787,6 +811,11 @@ void World::explode(const V3& p, float R, float power) {
         if (d < R) near.push_back({id, d});
     });
     movingBells([&](int id) { float d = std::max(0.0f, len(P[id].pos - p) - 0.2f); if (d < R) near.push_back({id, d}); });
+    if (brittle > 0) {  // blow the panes out all around
+        std::vector<int> panes;
+        queryGrid(p - V3(R * 2), p + V3(R * 2), [&](int id) { if (P[id].mat == M_GLASS && P[id].body == 0 && len(P[id].pos - p) < R * rng.r(1.0f, 2.0f)) panes.push_back(id); });
+        for (int id : panes) shatter(id, norm(P[id].pos - p) * power, 1);
+    }
     // A bell takes the blast as a whole, and protects what is inside it.
     for (auto [id, d] : near) if (d < R * 0.5f && isBell(id)) strikeBell(P[id].bell, 2, P[id].pos);
     for (auto [id, d] : near) {
@@ -924,8 +953,8 @@ void World::step(float dt) {
             const Piece& p = P[id];
             V3 mn = p.mn - V3(MARGIN), mx = p.mx + V3(MARGIN);
             // ground plane
-            if (mn.y < (land.kind ? Terrain::TOP : 0.0f)) {
-                auto high = [&](const V3& c) { return land.kind ? land.height(c.x, c.z) : 0.0f; };
+            if (mn.y < (land.coast() ? Terrain::TOP : 0.0f)) {
+                auto high = [&](const V3& c) { return land.coast() ? land.height(c.x, c.z) : 0.0f; };
                 m.count = 0;
                 m.n = V3(0, -1, 0);
                 if (p.sphere) { float h = high(p.pos); if (p.mn.y < h + MARGIN) m.pt[m.count++] = {V3(p.pos.x, h, p.pos.z), p.mn.y - h}; }
@@ -1115,9 +1144,9 @@ void World::step(float dt) {
         nBodies++;
         float lim = 0.02f + 0.02f * std::min(12.0f, b.age * 0.3f);
         if (len2(b.v) + 0.15f * len2(b.w) < lim) b.sleepT += dt; else b.sleepT = 0;
-        const float far = b.ball && land.kind ? 250 : 64;  // shots out to sea stay in view until they splash
+        const float far = b.ball && land.coast() ? 250 : 64;  // shots out to sea stay in view until they splash
         if (b.pos.y < -20 || std::fabs(b.pos.x) > far || std::fabs(b.pos.z) > far) { killBody(bi); continue; }
-        if (land.kind && b.pos.y < land.sea()) {
+        if (land.coast() && b.pos.y < land.sea()) {
             if (!b.wet && b.v.y < -1) events.push_back({EV_SPLASH, V3(b.pos.x, land.sea(), b.pos.z), b.mass * -b.v.y, P[b.pieces[0]].mat, V3()});
             b.wet = true;
             b.v *= 0.94f;
@@ -1240,7 +1269,7 @@ void World::walk(Walker& w, const V3& wish, bool jump, float dt) {
 }
 
 float World::groundRay(const V3& o, const V3& d, float maxT) const {
-    if (!land.kind) return d.y < -1e-5f ? std::min(maxT, -o.y / d.y) : maxT;
+    if (!land.coast()) return d.y < -1e-5f ? std::min(maxT, -o.y / d.y) : maxT;
     float t = 0, last = 0;
     if (o.y > Terrain::TOP) {
         if (d.y > -1e-5f) return maxT;
@@ -1272,7 +1301,7 @@ bool World::raycast(const V3& o, const V3& d, float maxT, float& t, int* hit, bo
     int last = -1;
     for (float s = 0; s < best + CELL; s += stepLen) {
         V3 p = o + d * s;
-        if (std::fabs(p.x) > 66 || std::fabs(p.z) > 66 || p.y > 36 || p.y < (land.kind ? -8 : -1)) continue;
+        if (std::fabs(p.x) > 66 || std::fabs(p.z) > 66 || p.y > 36 || p.y < (land.coast() ? -8 : -1)) continue;
         int bx = cx(p.x), by = cy(p.y), bz = cz(p.z), c0 = cell(bx, by, bz);
         if (c0 == last) continue;
         last = c0;

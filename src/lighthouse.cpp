@@ -118,7 +118,7 @@ struct LighthouseGen : Gen {
         // the lamp, and a chest beside it
         box(at + V3(-0.45f, G, -0.45f), at + V3(0.45f, G + 0.8f, 0.45f), M_STONE, stone);
         box(at + V3(-0.3f, G + 0.8f, -0.3f), at + V3(0.3f, G + 0.9f, 0.3f), M_FURN, iron * 2);
-        m.lamp = box(at + V3(-0.2f, G + 0.9f, -0.2f), at + V3(0.2f, G + 1.6f, 0.2f), M_FURN, {1, 0.93f, 0.7f});
+        m.lamps.push_back(box(at + V3(-0.2f, G + 0.9f, -0.2f), at + V3(0.2f, G + 1.6f, 0.2f), M_FURN, {1, 0.93f, 0.7f}));
         box(at + V3(-0.3f, G + 1.6f, -0.3f), at + V3(0.3f, G + 1.7f, 0.3f), M_FURN, iron * 2);
         chest(polar(6, 1.95f, G), "BESIDE THE GREAT LAMP");
 

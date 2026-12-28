@@ -174,22 +174,7 @@ struct ShipGen : Gen {
     void driftwood(float x, float z, float len) {
         rbox({x, w.land.height(x, z) + 0.07f, z}, {len, 0.08f, rng.r(0.09f, 0.16f)}, rng.r(0, 3.14f), M_WOOD, V3(0.42f, 0.36f, 0.29f));
     }
-    void palm(float x, float z, float s) {
-        V3 p(x, w.land.height(x, z) - 0.1f, z), lean(rng.r(-0.22f, 0.22f), 0, rng.r(-0.22f, 0.22f));
-        for (int i = 0; i < 6; i++) {
-            p += lean * (0.2f * i);
-            float r = (0.19f - 0.012f * i) * s;
-            box(p + V3(-r, 0, -r), p + V3(r, 0.95f * s, r), M_WOOD, V3(0.40f, 0.31f, 0.20f) * (i & 1 ? 0.85f : 1.0f));
-            p.y += 0.95f * s;
-        }
-        float a0 = rng.r(0, 1);
-        for (int i = 0; i < 8; i++) {  // each frond rises a little, then droops
-            Q turn = axisAngle({0, 1, 0}, a0 + i * 0.7853982f);
-            V3 c = p + V3(0, i & 1 ? 0.05f : 0, 0), leaf(0.17f, 0.30f, 0.09f);
-            w.addPiece(c + toM3(turn) * V3(0.62f * s, 0.10f, 0), {0.60f * s, 0.035f, 0.17f * s}, M_LEAF, jit(leaf, 0.2f), turn * axisAngle({0, 0, 1}, 0.18f));
-            w.addPiece(c + toM3(turn) * V3(1.66f * s, -0.10f * s, 0), {0.52f * s, 0.03f, 0.14f * s}, M_LEAF, jit(leaf, 0.2f), turn * axisAngle({0, 0, 1}, -0.52f));
-        }
-    }
+    void palm(float x, float z, float s) { Gen::palm({x, w.land.height(x, z) - 0.1f, z}, s, 0.22f); }
     // Lies upside down on the sand with a chest under it.
     void rowboat(const V3& at, float yaw) {
         const Q turn = axisAngle({0, 1, 0}, yaw);

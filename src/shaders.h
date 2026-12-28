@@ -188,13 +188,20 @@ void main() {
         if (minE < 0.045) discard;
         vec3 N = rot(iq, ln), V = normalize(cam.xyz - wpos);
         float fr = pow(1.0 - max(dot(N, V), 0.0), 5.0);
-        o = vec4(lit(wpos, N, vec3(0.0), 0.95, 0.0) * 0.8, 0.07 + 0.5 * fr);   // reflections over a faint tint
+        vec3 c = lit(wpos, N, vec3(0.0), 0.95, 0.0) * 0.8;
+        float a = 0.07 + 0.5 * fr, old = smoothstep(0.6, 0.7, col.r);        // the conservatory's wavy old glass catches more of the sky
+        if (old > 0.0) {
+            vec3 R = reflect(-V, normalize(N + 0.05 * vec3(noise(uv * 3.0 + iseed * 9.0) - 0.5, noise(uv * 3.0 + 7.0 + iseed * 9.0) - 0.5, iseed - 0.5)));
+            c += old * (0.13 + 0.4 * fr) * skyBase(normalize(vec3(R.x, max(R.y, 0.03), R.z)));
+            a += 0.06 * old;
+        }
+        o = vec4(c, a);   // reflections over a faint tint
         return;
 #endif
 #ifdef FRAME
         if (minE >= 0.045) discard;
 #endif
-        col = vec3(0.62, 0.58, 0.50); gloss = 0.2;
+        col *= vec3(1.27, 1.18, 1.02); gloss = 0.2;
     } else if (mat == 9) {                               // orb chest
         col *= 1.0 + 0.4 * (noise(vec2(uv.x * 4.0, uv.y * 50.0)) - 0.5);
         float band = 1.0 - smoothstep(0.035, 0.045, minE);
@@ -213,6 +220,16 @@ void main() {
         gloss = 0.92; metal = 0.9 * chrome;
         if (col.r > 0.9) emit = col * 0.9;               // lamps
     } else if (mat == 16) { col *= 1.0 + 0.3 * grain; gloss = 0.1;
+    } else if (mat == 17) { col *= 0.94 + 0.12 * fbm(uv * 5.0 + iseed * 9.0); gloss = 0.55;   // painted iron
+    } else if (mat == 18) {                              // water in a basin
+        vec2 p = wpos.xz * 5.0; float t = misc.x;
+        vec2 g = vec2(noise(p + t * vec2(1.3, 0.9)), noise(p + 40.0 - t * vec2(0.8, 1.2))) - 0.5;
+        float ring = sin(length(wpos.xz) * 16.0 - t * 7.0) * 0.10;
+        vec3 N = normalize(vec3(g.x * 0.34 + ring * 0.6, 1.0, g.y * 0.34 + ring * 0.6)), V = normalize(cam.xyz - wpos), R = reflect(-V, N);
+        float fr = 0.04 + 0.75 * pow(1.0 - max(dot(N, V), 0.0), 4.0);
+        vec3 c = lit(wpos, N, vec3(0.05, 0.16, 0.17), 0.95, 0.0) + fr * 0.7 * skyBase(normalize(vec3(R.x, abs(R.y) + 0.05, R.z)));
+        o = vec4(fog(c, wpos), 1);
+        return;
     } else { col *= 1.0 + 0.2 * grain; gloss = 0.5; metal = 0.6; }
     int hurt = int((ic.z >> 1) & 3u);                    // a cracked floor
     if (hurt > 0) {
@@ -321,6 +338,24 @@ vec3 beach(vec2 p, float det, out float wet) {       // sand, darker where the w
     vec3 g = mix(vec3(0.10, 0.12, 0.04), vec3(0.26, 0.24, 0.10), noise(p * vec2(21.0, 17.0)));
     return mix(c, g, tuft * smoothstep(0.35, 0.6, mix(0.6, noise(p * 6.0), det)));
 }
+vec3 garden(vec2 p, float det) {                     // striped lawn, gravel walks with stone edges, round flower beds
+    float big = fbm(p * 0.07), fine = noise(p * 14.0) * 0.6 + noise(p * vec2(41.0, 37.0)) * 0.4;
+    vec3 g = mix(vec3(0.050, 0.100, 0.024), vec3(0.085, 0.135, 0.036), big) * (0.75 + 0.6 * mix(0.5, fine, det));
+    vec2 s = smoothstep(-0.12, 0.12, sin(p * 1.57)); g *= mix(1.0, 0.86 + 0.14 * s.x + 0.12 * s.y, smoothstep(90.0, 35.0, length(p)));
+    vec2 a = abs(p), q = a - vec2(15.7, 3.1);
+    float house = min(length(p) - 7.4, length(max(q, 0.0)) + min(max(q.x, q.y), 0.0));
+    float d = house - 2.1;                                          // walk round the building
+    d = min(d, p.y > 0.0 ? a.x - 1.7 : 1e3);                        // up to the front door
+    d = min(d, length(p - vec2(0, 21)) - 5.0);                      // round place where the player starts
+    d = min(d, max(abs(p.y - 21.0) - 1.1, a.x - 40.0));
+    float bed = length(vec2(a.x - 7.6, p.y - 14.2)) - 2.7;
+    vec3 gr = vec3(0.40, 0.33, 0.24) * (0.72 + 0.56 * mix(0.5, noise(p * 19.0) * 0.5 + noise(p * 47.0) * 0.5, det));
+    vec3 kerb = vec3(0.48, 0.45, 0.39) * (0.8 + 0.4 * noise(p * 7.0));
+    float px = fwidth(p.x) + fwidth(p.y) + 0.01;
+    g = mix(g, vec3(0.075, 0.048, 0.030) * (0.6 + 0.8 * fine), 1.0 - smoothstep(-px, px, bed));
+    g = mix(g, gr, 1.0 - smoothstep(-px, px, d));
+    return mix(g, kerb, 1.0 - smoothstep(0.09 - px * 0.5, 0.09 + px, min(abs(d), abs(bed))));
+}
 void main() {
     vec2 p = wpos.xz;
     float d = length(cam.xyz - wpos), det = clamp(1.0 - d / 70.0, 0.0, 1.0), x = 0.0, gloss = 0.08, rough = 0.35;
@@ -328,6 +363,7 @@ void main() {
     vec3 c;
     if (kind == 0) c = lawn(p, det);
     else if (kind == 1) { c = cape(p, det, x); rough = mix(0.35, 1.3, x); }
+    else if (kind == 3) c = garden(p, det);
     else { c = beach(p, det, x); gloss = mix(0.05, 0.55, x); rough = mix(0.22, 0.05, x); }
     vec3 N = normalize(normalize(nrm) + vec3(noise(p * 9.0) - 0.5, 0, noise(p * 9.0 + 31.0) - 0.5) * rough * det);
     o = vec4(fog(lit(wpos, N, c, gloss, 0.0), wpos), 1);
@@ -384,7 +420,7 @@ void main() {
     float hill = 0.035 + 0.045 * fbm(vec2(a * 3.0, 2.0)) + 0.012 * noise(vec2(a * 60.0, 5.0));
     float hill2 = 0.02 + 0.04 * fbm(vec2(a * 5.0, 9.0)) + 0.010 * noise(vec2(a * 110.0, 1.0));
     float inland = 1.0;
-    if (sunDir.w > 0.5) { inland = smoothstep(-0.05, 0.75, normalize(d.xz).y); hill *= inland; hill2 *= inland; }  // open sea the other way
+    if (sunDir.w > 0.5 && sunDir.w < 2.5) { inland = smoothstep(-0.05, 0.75, normalize(d.xz).y); hill *= inland; hill2 *= inland; }  // open sea the other way
     float seen = smoothstep(0.0, 0.1, inland);
     c = mix(c, skyBase(vec3(d.x, 0.02, d.z)) * vec3(0.42, 0.42, 0.52), seen * smoothstep(hill + 0.002, hill, d.y));
     c = mix(c, skyBase(vec3(d.x, 0.02, d.z)) * vec3(0.20, 0.22, 0.24), seen * smoothstep(hill2 + 0.002, hill2, d.y));

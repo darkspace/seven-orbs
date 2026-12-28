@@ -262,8 +262,8 @@ bool Renderer::init(void* (*get)(const char*)) {
 // A grid over the land, fine near the middle and coarse towards the horizon. Its flat copy is the sea.
 void Renderer::setLand(const Terrain& t) {
     landKind = t.kind;
-    const int n = t.kind ? 210 : 1;
-    const float far = t.kind ? 1200.0f : 420.0f;
+    const int n = t.coast() ? 210 : 1;
+    const float far = t.coast() ? 1200.0f : 420.0f;
     std::vector<float> v;
     std::vector<uint32_t> ix;
     auto at = [&](int i) { float u = 2.0f * i / n - 1, a = std::fabs(u); return (n == 1 ? a * far : a * 62 + (far - 62) * std::pow(a, 9.0f)) * (u < 0 ? -1 : 1); };
@@ -381,7 +381,7 @@ void Renderer::geometry(const Scene& s, const M4& M, bool ground, bool shade) {
     const Prog& mesh = shade ? pMesh : pMeshD;
     if (ground) {
         glBindVertexArray(vaoLand);
-        for (int sea = s.land.kind ? 1 : 0; sea >= 0; sea--) {
+        for (int sea = s.land.coast() ? 1 : 0; sea >= 0; sea--) {
             const Prog& g = !shade ? pGroundD : sea ? pWater : pGround;
             glUseProgram(g.id);
             glUniformMatrix4fv(g.M, 1, 0, M.m);

@@ -4,7 +4,7 @@
 #include <vector>
 #include "physics.h"
 
-enum { MANSION, LIGHTHOUSE, SHIP, KINDS };
+enum { MANSION, LIGHTHOUSE, SHIP, CONSERVATORY, KINDS };
 struct Kind {
     const char *name, *noun, *arg;  // on the title screen, in sentences, on the command line
     const char* hint;               // shown at the start of a game
@@ -24,7 +24,10 @@ struct Rect { float x0, x1, z0, z1; };
 
 struct Site {
     std::vector<Spot> spots;
-    int lamp = -1;             // piece that glows, if any
+    std::vector<int> lamps;    // pieces that glow
+    float glow = 1;            // how strongly
+    struct Jet { V3 pos; float r, up; int basin; };  // drops rise at speed `up` from a circle, while that basin holds water
+    std::vector<Jet> jets;
 };
 
 void buildSite(World& w, Site& m, int kind, uint32_t seed, int orbs);
