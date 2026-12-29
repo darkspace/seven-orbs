@@ -429,7 +429,9 @@ void Renderer::draw(const Scene& s, bool toScreen) {
     bool timing = gpuTimer && qHead - qTail < 4;
     if (timing) glBeginQuery(GL_TIME_ELAPSED, query[qHead & 3]);
     FrameUBO u{};
-    M4 P = perspective(s.cam.fov, (float)W / H, 0.08f, 1800);
+    float aspect = (float)W / H, fovy = s.cam.fov;
+    if (aspect < 1.2f) fovy = std::min(1.55f, 2.0f * std::atan(std::tan(fovy * 0.5f) * 1.2f / std::max(0.45f, aspect)));
+    M4 P = perspective(fovy, aspect, 0.08f, 1800);
     u.V = lookAt(s.cam.pos, s.cam.pos + s.cam.dir, {0, 1, 0});
     u.VP = lastVP = mul(P, u.V);
     u.iVP = inverse(u.VP);

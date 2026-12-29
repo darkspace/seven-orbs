@@ -1,6 +1,6 @@
 # <img src="assets/icon.png" width="44" alt=""> Seven Orbs
 
-**[Play it in your browser](https://darkspace.github.io/seven-orbs/)** (desktop, with a mouse and keyboard or a gamepad)
+**[Play it in your browser](https://darkspace.github.io/seven-orbs/)** (desktop or mobile, with touch, mouse and keyboard, or a gamepad)
 
 Walk through a mansion with a cannon on your shoulder and knock it down to find the seven orbs hidden inside.
 There is also a lighthouse on a headland with its keeper's cottage, a pirate ship wrecked on a beach, and a glass conservatory in a formal garden: choose on the title screen.
@@ -40,7 +40,7 @@ or anywhere if `em++` is on your PATH, then:
 
 This makes one self-contained page, `build/web/index.html`. Double-click it, or put it on any web host.
 Every push to `main` also builds it and updates the page linked above (`.github/workflows/web.yml`).
-It needs a desktop browser with WebGL 2 and a mouse and keyboard or gamepad. `index.html?structure=ship&seed=42` picks a layout.
+It needs a browser with WebGL 2, and works with a touch screen, mouse and keyboard, or a gamepad. `index.html?structure=ship&seed=42` picks a layout.
 Physics runs on one thread there, so very large collapses are slower than in the native game.
 
 Options: `--windowed`, `--size 1600x900`, `--structure mansion|lighthouse|ship|conservatory`, `--seed 42` (same seed, same layout).
@@ -73,6 +73,16 @@ Gamepads work too, including when plugged in mid-game (Xbox names; PlayStation p
 | X | Sense orbs |
 | Start | Pause, then Y new layout, X choose another structure, Back quit |
 
+Touch screens work too, in both landscape and portrait:
+
+| Input | Action |
+|---|---|
+| Tap a structure or swipe | Choose a structure on the title screen |
+| Drag left side (push further to run) | Walk, run |
+| Drag right side (or drag while holding Fire) | Look |
+| Fire / Zoom / Jump / Sense / Ammo buttons | Fire, toggle zoom, jump, sense orbs, switch ammo |
+| Pause button (top left) | Pause, new layout, choose another structure, mute, full screen |
+
 Iron balls are unlimited. You start with 4 shells and get one more per orb.
 Your rank depends on how many shots you needed: S up to 14, A up to 24, B up to 36.
 
@@ -89,6 +99,7 @@ fourth breaks it, and a shell counts as two. Shoot away what it hangs from and i
 | `src/builder.h` | Walls, floors, roofs, stairs, furniture, chests and bells shared by all structures |
 | `src/mansion.cpp`, `src/lighthouse.cpp`, `src/ship.cpp`, `src/conservatory.cpp` | The layout of each structure |
 | `src/main.cpp` | Game rules, cannon, effects, HUD, input |
+| `src/pad.h`, `src/touch.h` | Gamepad and touch screen controls |
 | `src/render.cpp`, `src/shaders.h` | Renderer and GLSL |
 | `src/audio.cpp` | Synthesised sound effects |
 | `src/gl_load.h` | The OpenGL functions the renderer uses |
@@ -106,6 +117,7 @@ in each structure's file (the floor plan). A new structure needs a file like `li
     make test                                # physics, four seeds of every structure, several at a time
     ./seven-orbs --capture DIR --seed 1      # plays a full game in a hidden window, saves screenshots; add --structure
     ./seven-orbs --padtest                   # gamepad controls, using a virtual gamepad
+    ./seven-orbs --touchtest                 # touch controls, using synthetic multi-touch events
     ./seven-orbs --bench 7 --size 2880x1800  # frame rate while firing constantly
 
 The font atlas is baked from DejaVu Sans and DejaVu Serif by `tools/bake_font.py`, and `tools/make_icon.py` draws the icon.
