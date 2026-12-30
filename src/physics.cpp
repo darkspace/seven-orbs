@@ -1250,12 +1250,13 @@ void World::walk(Walker& w, const V3& wish, bool jump, float dt) {
         if (t >= reach || (t < 1e-4f && i < 8)) continue;  // t == 0 under the middle: buried, so climb out
         ground = std::max(ground, o.y - t);
     }
+    ground = std::max(ground, land.height(w.pos.x, w.pos.z));
     float t;
     V3 up = w.pos + V3(0, 1.4f, 0);
     float head = raycast(up, {0, 1, 0}, 1.2f, t) ? t - (Walker::HEIGHT - 1.4f) : 1;  // free space above the head
     if (w.vel.y > 0 && head < w.vel.y * dt) w.vel.y = 0;
     float gap = w.pos.y - ground;
-    if (w.vel.y <= 0 && gap <= (w.grounded ? 0.35f : 0.0f)) {  // walk up and down steps smoothly
+    if (w.vel.y <= 0 && gap <= (w.grounded ? 0.35f : 0.02f)) {  // walk up and down steps smoothly
         float dy = clampf(-gap, -5 * dt, 5 * dt);
         if (dy > 0) dy = std::min(dy, std::max(0.0f, head));
         w.pos.y += dy;

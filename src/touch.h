@@ -24,24 +24,26 @@ struct Touch {
     bool narrow = false;
     bool fullscreenOk = true;
 
-    // Virtual joystick geometry.
+    // Virtual joysticks geometry (left: walk, right: look).
     float baseX = 0, baseY = 0, stickX = 0, stickY = 0, stickR = 88;
+    float lookBaseX = 0, lookBaseY = 0, lookStickX = 0, lookStickY = 0, lookR = 84;
     // Play buttons.
-    TouchBtn btnFire, btnJump, btnZoom, btnSense, btnPause, btnAmmo1, btnAmmo2;
+    TouchBtn btnFire, btnJump, btnSense, btnPause, btnAmmo1, btnAmmo2;
     // Pause and win menu buttons.
-    enum PauseAct { PA_CONTINUE, PA_NEW, PA_CHOOSE, PA_MUTE, PA_FULL, PA_QUIT, PA_COUNT };
+    enum PauseAct { PA_CONTINUE, PA_MENU, PA_MUTE, PA_FULL, PA_QUIT, PA_COUNT };
     TouchBtn pauseBtn[PA_COUNT];
     bool pauseShow[PA_COUNT] = {};
     TouchBtn winNew, winChoose, titlePlay;
 
     // Active finger tracking.
-    Finger moveF, lookF, fireF, jumpF, zoomF, senseF, menuF;
+    Finger moveF, lookF, fireF, jumpF, senseF, menuF;
 
     // Continuous outputs consumed each frame.
-    float mx = 0, my = 0;
-    float lookDx = 0, lookDy = 0;
-    bool run = false, zoom = false;
-    bool fireTap = false, jumpTap = false;
+    float mx = 0, my = 0;  // left stick (-1..1)
+    float lx = 0, ly = 0;  // right look stick (-1..1)
+    float lookDx = 0, lookDy = 0;  // fine drag while holding Fire
+    bool fireTap = false;
+    float jumpBuf = 0;     // buffers quick Jump taps across 90/120Hz frames and early landings
 
     // One-shot requests consumed by the event loop.
     bool pauseReq = false, senseReq = false;
@@ -51,13 +53,13 @@ struct Touch {
     float tapX = 0, tapY = 0;
 
     void clearFingers() {
-        moveF = lookF = fireF = jumpF = zoomF = senseF = menuF = {};
-        mx = my = lookDx = lookDy = 0;
-        run = fireTap = jumpTap = false;
+        moveF = lookF = fireF = jumpF = senseF = menuF = {};
+        mx = my = lx = ly = lookDx = lookDy = 0;
+        fireTap = false;
+        jumpBuf = 0;
     }
     void resetAll() {
         clearFingers();
-        zoom = false;
         pauseReq = senseReq = tapReady = false;
         ammoReq = titleSwipe = 0;
     }
@@ -82,23 +84,25 @@ struct Touch {
         float pauseY = narrow ? y0 + 104 * u : y0 + 46 * tu;
         btnPause = {x0 + 46 * tu, pauseY, 28 * tu, 0, 0};
 
-        // Right side: Fire (primary), Jump (left of Fire), Zoom (above-left of Fire), Ammo pills above.
+        // Right side: Fire (primary), Jump (left of Fire), Ammo pills above Fire, Look circle above Ammo pills.
         btnFire = {x1 - 104 * tu, y1 - 116 * tu, 60 * tu, 0, 0};
         btnJump = {btnFire.x - 128 * tu, y1 - 80 * tu, 40 * tu, 0, 0};
-        btnZoom = {btnFire.x - 88 * tu, btnFire.y - 110 * tu, 40 * tu, 0, 0};
-        float ammoW = 164 * tu, ammoH = 46 * tu, ammoX = x1 - 24 * tu - ammoW * 0.5f;
-        btnAmmo2 = {ammoX, btnZoom.y - 82 * tu, 0, ammoW, ammoH};
-        btnAmmo1 = {ammoX, btnZoom.y - 138 * tu, 0, ammoW, ammoH};
+        float ammoW = 164 * tu, ammoH = 44 * tu, ammoX = x1 - 24 * tu - ammoW * 0.5f;
+        btnAmmo2 = {ammoX, btnFire.y - 104 * tu, 0, ammoW, ammoH};
+        btnAmmo1 = {ammoX, btnAmmo2.y - 52 * tu, 0, ammoW, ammoH};
+        lookR = 84 * tu;
+        lookBaseX = x1 - 116 * tu;
+        lookBaseY = btnAmmo1.y - ammoH * 0.5f - 28 * tu - lookR;
+        if (!lookF.on) { lookStickX = lookBaseX; lookStickY = lookBaseY; }
 
-        // Title play button (portrait and landscape).
+        // Title start button (portrait and landscape).
         float playW = std::min(W - safeL - safeR - 48 * u, (narrow ? 340 : 320) * u);
-        float playH = (narrow ? 68 : 58) * u;
-        titlePlay = {cx, y1 - (narrow ? 148 : 158) * u, 0, playW, playH};
+        float playH = (narrow ? 64 : 58) * u;
+        titlePlay = {cx, y1 - (narrow ? 152 : 158) * u, 0, playW, playH};
 
         // Pause menu button stack.
         pauseShow[PA_CONTINUE] = true;
-        pauseShow[PA_NEW] = true;
-        pauseShow[PA_CHOOSE] = true;
+        pauseShow[PA_MENU] = true;
         pauseShow[PA_MUTE] = true;
         pauseShow[PA_FULL] = !web || fullscreenOk;
         pauseShow[PA_QUIT] = !web;
@@ -117,7 +121,7 @@ struct Touch {
         }
 
         // Win screen action buttons.
-        float winBw = std::min((W - safeL - safeR - 80 * u) * (narrow ? 0.9f : 0.44f), 320 * u);
+        float winBw = std::min((W - safeL - safeR - 80 * u) * (narrow ? 0.9f : 0.44f), 360 * u);
         float winBh = std::max(58 * u, 50 * tu);
         if (narrow) {
             float top = std::max(y0 + 50 * u, H * 0.16f);
@@ -125,8 +129,8 @@ struct Touch {
             winChoose = {cx, top + 408 * u + winBh + 18 * u, 0, winBw, winBh};
         } else {
             float y = 602 * u;
-            winNew = {cx - winBw * 0.55f, y, 0, winBw, winBh};
-            winChoose = {cx + winBw * 0.55f, y, 0, winBw, winBh};
+            winNew = {cx - winBw * 0.54f, y, 0, winBw, winBh};
+            winChoose = {cx + winBw * 0.54f, y, 0, winBw, winBh};
         }
     }
 
@@ -135,11 +139,21 @@ struct Touch {
         float dx = px - stickX, dy = py - stickY;
         float d = std::sqrt(dx * dx + dy * dy);
         float dead = stickR * 0.12f;
-        if (d < dead) { mx = my = 0; run = false; return; }
+        if (d < dead) { mx = my = 0; return; }
         float k = std::min(1.0f, (d - dead) / (stickR - dead)) / d;
         mx = dx * k;
         my = -dy * k;
-        run = d > stickR * 1.15f;
+    }
+
+    void updateLookStick(float px, float py) {
+        lookF.x = px; lookF.y = py;
+        float dx = px - lookStickX, dy = py - lookStickY;
+        float d = std::sqrt(dx * dx + dy * dy);
+        float dead = lookR * 0.10f;
+        if (d < dead) { lx = ly = 0; return; }
+        float k = std::min(1.0f, (d - dead) / (lookR - dead)) / d;
+        lx = dx * k;
+        ly = -dy * k;
     }
 
     void onDown(SDL_FingerID id, float nx, float ny, bool inPlay) {
@@ -150,22 +164,17 @@ struct Touch {
         }
         // Hit-test buttons first with generous thumb padding.
         if (btnPause.hit(px, py, 1.25f)) { pauseReq = true; return; }
-        if (btnFire.hit(px, py, 1.15f) && !fireF.on) {
+        if (btnFire.hit(px, py, 1.15f)) {
             fireF = {true, id, px, py, px, py, false};
             fireTap = true;
             return;
         }
-        if (btnJump.hit(px, py, 1.18f) && !jumpF.on) {
+        if (btnJump.hit(px, py, 1.18f)) {
             jumpF = {true, id, px, py, px, py, false};
-            jumpTap = true;
+            jumpBuf = 0.16f;
             return;
         }
-        if (btnZoom.hit(px, py, 1.18f) && !zoomF.on) {
-            zoomF = {true, id, px, py, px, py, false};
-            zoom = !zoom;
-            return;
-        }
-        if (btnSense.hit(px, py, 1.2f) && !senseF.on) {
+        if (btnSense.hit(px, py, 1.2f)) {
             senseF = {true, id, px, py, px, py, false};
             senseReq = true;
             return;
@@ -182,9 +191,13 @@ struct Touch {
             updateStick(px, py);
             return;
         }
-        // Right region (or fallback if stick is busy): direct drag look.
+        // Right region (or fallback if stick is busy): floating look joystick.
         if (!lookF.on) {
             lookF = {true, id, px, py, px, py, false};
+            float m = lookR * 1.12f;
+            lookStickX = clampf(px, W * 0.45f + lookR * 0.3f, W - safeR - m);
+            lookStickY = clampf(py, safeT + m + 70 * tu, H - safeB - m);
+            updateLookStick(px, py);
         }
     }
 
@@ -200,9 +213,7 @@ struct Touch {
         if (moveF.on && moveF.id == id) {
             updateStick(px, py);
         } else if (lookF.on && lookF.id == id) {
-            lookDx += px - lookF.x;
-            lookDy += py - lookF.y;
-            lookF.x = px; lookF.y = py;
+            updateLookStick(px, py);
         } else if (fireF.on && fireF.id == id) {
             // Aim while holding Fire, after a small deadzone so quick taps stay steady.
             if (!fireF.dragged && std::hypot(px - fireF.sx, py - fireF.sy) > 10 * tu) {
@@ -218,11 +229,10 @@ struct Touch {
 
     void onUp(SDL_FingerID id, float nx, float ny, bool inPlay) {
         float px = nx * W, py = ny * H;
-        if (moveF.on && moveF.id == id) { moveF.on = false; mx = my = 0; run = false; stickX = baseX; stickY = baseY; }
-        if (lookF.on && lookF.id == id) lookF.on = false;
+        if (moveF.on && moveF.id == id) { moveF.on = false; mx = my = 0; stickX = baseX; stickY = baseY; }
+        if (lookF.on && lookF.id == id) { lookF.on = false; lx = ly = 0; lookStickX = lookBaseX; lookStickY = lookBaseY; }
         if (fireF.on && fireF.id == id) fireF.on = false;
         if (jumpF.on && jumpF.id == id) jumpF.on = false;
-        if (zoomF.on && zoomF.id == id) zoomF.on = false;
         if (senseF.on && senseF.id == id) senseF.on = false;
         if (!inPlay && menuF.on && menuF.id == id) {
             menuF.on = false;
@@ -237,8 +247,13 @@ struct Touch {
     }
 
     bool fireActive() const { return fireF.on || fireTap; }
-    bool jumpActive() const { return jumpF.on || jumpTap; }
-    void consumeStep() { fireTap = jumpTap = false; lookDx = lookDy = 0; }
+    bool jumpActive() const { return jumpF.on || jumpBuf > 0; }
+    void consumeStep(float dt, bool jumped) {
+        fireTap = false;
+        lookDx = lookDy = 0;
+        if (jumped) jumpBuf = 0;
+        else if (jumpBuf > 0) jumpBuf = std::max(0.0f, jumpBuf - dt);
+    }
 
     // ------------------------------------------------ drawing helpers
     static void drawCircleBtn(Scene& s, const Renderer& R, const TouchBtn& b, const char* label,
@@ -276,19 +291,17 @@ struct Touch {
 
         // Virtual movement joystick (left).
         float sx = moveF.on ? stickX : baseX, sy = moveF.on ? stickY : baseY;
-        V3 stickCol = run ? gold : cream;
         Renderer::ring(s, sx, sy, stickR, 0, 1, ink, moveF.on ? 0.34f : 0.20f);
-        Renderer::ring(s, sx, sy, stickR, 0.90f, 1, stickCol, moveF.on ? 0.68f : 0.35f);
+        Renderer::ring(s, sx, sy, stickR, 0.90f, 1, cream, moveF.on ? 0.68f : 0.35f);
         float kx = sx, ky = sy;
         if (moveF.on) {
             float dx = moveF.x - sx, dy = moveF.y - sy;
-            float d = std::sqrt(dx * dx + dy * dy), cap = stickR * 1.18f;
-            if (d > cap) { dx *= cap / d; dy *= cap / d; }
+            float d = std::sqrt(dx * dx + dy * dy);
+            if (d > stickR) { dx *= stickR / d; dy *= stickR / d; }
             kx = sx + dx; ky = sy + dy;
         }
-        Renderer::ring(s, kx, ky, 34 * tu, 0, 1, stickCol, moveF.on ? 0.55f : 0.28f);
-        Renderer::ring(s, kx, ky, 34 * tu, 0.84f, 1, stickCol, moveF.on ? 0.92f : 0.50f);
-        if (run) R.text(s, sx, sy - stickR - 26 * tu, 18 * tu, "RUN", gold, 0.95f, 0.5f);
+        Renderer::ring(s, kx, ky, 34 * tu, 0, 1, cream, moveF.on ? 0.55f : 0.28f);
+        Renderer::ring(s, kx, ky, 34 * tu, 0.84f, 1, cream, moveF.on ? 0.92f : 0.50f);
 
         // Sense orbs button (left, above stick).
         float sc = 1.0f - senseCd / 16.0f;
@@ -306,9 +319,22 @@ struct Touch {
         float fsz = btnFire.r * 0.40f;
         R.text(s, btnFire.x, btnFire.y - fsz * 0.62f, fsz, "FIRE", fireF.on ? cream : fireCol, 0.98f, 0.5f);
 
-        // Jump and Zoom buttons.
+        // Jump button.
         drawCircleBtn(s, R, btnJump, "JUMP", cream, jumpF.on ? 0.65f : 0.42f, jumpF.on ? 0.95f : 0.68f, 1.0f, 0.40f);
-        drawCircleBtn(s, R, btnZoom, "ZOOM", zoom ? gold : cream, zoom || zoomF.on ? 0.65f : 0.42f, zoom ? 0.98f : 0.68f, 1.0f, 0.40f);
+
+        // Virtual look joystick (right, above ammo selector, matching the movement stick style).
+        float lox = lookF.on ? lookStickX : lookBaseX, loy = lookF.on ? lookStickY : lookBaseY;
+        Renderer::ring(s, lox, loy, lookR, 0, 1, ink, lookF.on ? 0.34f : 0.20f);
+        Renderer::ring(s, lox, loy, lookR, 0.90f, 1, cream, lookF.on ? 0.68f : 0.35f);
+        float lkx = lox, lky = loy;
+        if (lookF.on) {
+            float dx = lookF.x - lox, dy = lookF.y - loy;
+            float d = std::sqrt(dx * dx + dy * dy);
+            if (d > lookR) { dx *= lookR / d; dy *= lookR / d; }
+            lkx = lox + dx; lky = loy + dy;
+        }
+        Renderer::ring(s, lkx, lky, 34 * tu, 0, 1, cream, lookF.on ? 0.55f : 0.28f);
+        Renderer::ring(s, lkx, lky, 34 * tu, 0.84f, 1, cream, lookF.on ? 0.92f : 0.50f);
 
         // Interactive ammo selector pills (Iron ball / Shell xN).
         for (int k = 1; k <= 2; k++) {
@@ -324,23 +350,30 @@ struct Touch {
         }
     }
 
-    void drawPause(Scene& s, const Renderer& R, const char* noun, bool muted) const {
+    int stepPause(int sel, int dir) const {
+        for (int i = 0; i < PA_COUNT; i++) {
+            sel = (sel + dir + PA_COUNT) % PA_COUNT;
+            if (pauseShow[sel]) return sel;
+        }
+        return PA_CONTINUE;
+    }
+
+    void drawPause(Scene& s, const Renderer& R, bool muted, int sel = PA_CONTINUE) const {
         V3 gold(1.0f, 0.80f, 0.42f), cream(0.97f, 0.93f, 0.85f);
         const std::string labels[PA_COUNT] = {
             "Continue",
-            std::string("New ") + noun,
-            "Choose another",
+            "Quit to main menu",
             muted ? "Sound: Off" : "Sound: On",
             "Full screen",
             "Quit",
         };
         for (int i = 0; i < PA_COUNT; i++)
-            if (pauseShow[i]) drawMenuBtn(s, R, pauseBtn[i], labels[i], i == PA_CONTINUE ? gold : cream, i == PA_CONTINUE);
+            if (pauseShow[i]) drawMenuBtn(s, R, pauseBtn[i], labels[i], i == sel ? gold : cream, i == sel);
     }
 
-    void drawWin(Scene& s, const Renderer& R, const char* noun, float alpha) const {
+    void drawWin(Scene& s, const Renderer& R, float alpha, int sel = 0) const {
         V3 teal(0.25f, 0.95f, 0.85f), cream(0.97f, 0.93f, 0.85f);
-        drawMenuBtn(s, R, winNew, std::string("New ") + noun, teal, true, alpha);
-        drawMenuBtn(s, R, winChoose, "Choose another", cream, false, alpha);
+        drawMenuBtn(s, R, winNew, "Continue breaking", sel == 0 ? teal : cream, sel == 0, alpha);
+        drawMenuBtn(s, R, winChoose, "Quit to main menu", sel == 1 ? teal : cream, sel == 1, alpha);
     }
 };

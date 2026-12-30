@@ -46,7 +46,7 @@ static void setIcon(SDL_Window* w) {
 
 static const float DT = 1 / 60.0f;
 static const float SPEED = 52, BALL_R = 0.24f, LOOK_MAX = 1.45f;
-static const float WALK = 4.6f, RUN = 8.0f, EYE = 1.65f, GUN = 0.33f, PAD_TURN = 3.2f;  // m/s, m/s, eye height, cannon model scale, stick turn speed (rad/s)
+static const float WALK = 4.6f, EYE = 1.65f, GUN = 0.33f, PAD_TURN = 3.2f;  // m/s, eye height, cannon model scale, stick turn speed (rad/s)
 static const float SHAKE = 0.015f;  // strongest camera shake, in radians; 0 turns it off
 static const int ORBS = 7, START_SHELLS = 4;
 static const V3 TEAL(0.25f, 0.95f, 0.85f), GOLD(1.0f, 0.80f, 0.42f), CREAM(0.97f, 0.93f, 0.85f);
@@ -54,7 +54,7 @@ static const V3 TEAL(0.25f, 0.95f, 0.85f), GOLD(1.0f, 0.80f, 0.42f), CREAM(0.97f
 struct Particle { V3 pos, vel; float size, grow, life, max, rot, spin; V3 color; float alpha, grav, drag; int kind; };  // kind 0 dust, 1 glow
 struct Orb { V3 pos, from; int state = 0; float t = 0; int spot = 0; };  // 0 hidden, 1 rising, 2 flying, 3 collected
 
-struct Input { bool f = false, b = false, l = false, r = false, fast = false, fire = false, zoom = false, jump = false; float mx = 0, my = 0; };  // mx, my: left stick
+struct Input { bool f = false, b = false, l = false, r = false, fire = false, jump = false; float mx = 0, my = 0; };  // mx, my: left stick
 
 struct Game {
     enum State { TITLE, PLAY, WIN } state = TITLE;
@@ -71,14 +71,15 @@ struct Game {
 
     Walker me;
     V3 feet{0, 0, 20}, barrelDir{0, 0.1f, -1}, target;
-    float yaw = 0, pitch = 0.02f, stride = 0, gunBack = 0, recoil = 0, reload = 0, shake = 0, fov = 1.05f;
+    float yaw = 0, pitch = 0.02f, stride = 0, recoil = 0, reload = 0, shake = 0;
     float time = 0, playTime = 0, acc = 0, sense = 0, senseCd = 0, slowmo = 0, winT = 0, flash = 0;
     int shots = 0, shells = START_SHELLS, ammo = 1, found = 0, stepSide = 0;
-    bool paused = false, blocked = false;
-    V3 blockAt;
+    bool paused = false, won = false;
     std::string msg, sub;
     bool padUi = false, padPS = false;  // show gamepad prompts, with PlayStation names
     bool touchUi = false;               // show on-screen touch controls and touch prompts
+    int pauseSel = Touch::PA_CONTINUE;  // highlighted button on the pause menu
+    int winSel = 0;                     // highlighted button on the win screen (0 new, 1 choose)
     Touch touch;
     float rumble = 0;                   // set by events, consumed by the main loop
     float msgT = 0;
@@ -98,7 +99,7 @@ struct Game {
             }
         parts.clear(); flashes.clear();
         me = Walker(); me.pos = me.prev = feet = {0, 0, 20}; yaw = 0; pitch = 0.02f;
-        shots = found = 0; shells = START_SHELLS; ammo = 1;
+        shots = found = 0; shells = START_SHELLS; ammo = 1; won = false;
         playTime = acc = sense = senseCd = slowmo = winT = shake = reload = recoil = msgT = 0;
     }
 
@@ -115,7 +116,7 @@ struct Game {
     V3 eye() const { return feet + V3(0, EYE, 0); }
     // The cannon rests on the right shoulder and swings with the view.
     V3 pivot() const { return eye() + right() * 0.33f - cross(right(), look()) * 0.27f + look() * 0.22f; }
-    V3 muzzle() const { return pivot() + barrelDir * (1.8f * GUN - gunBack); }
+    V3 muzzle() const { return pivot() + look() * (1.8f * GUN); }
 
     // ------------------------------------------------ effects
     void dust(const V3& p, int n, float size, float speed, const V3& col, float alpha, float life) {
@@ -235,23 +236,6 @@ struct Game {
                 barrelDir = norm(V3(to.x / x, 0, to.z / x) * std::cos(el) + V3(0, std::sin(el), 0));
             }
         }
-        // Draw the cannon back when a wall is in the way of the barrel.
-        float reach = 1.85f * GUN;
-        gunBack = world.raycast(pivot(), barrelDir, reach, t) ? reach - t : 0;
-        // Would something in the way (a hedge, a tree) stop the ball first?
-        blocked = false;
-        V3 p = pivot(), v = barrelDir * SPEED;
-        for (int i = 0; i < 90; i++) {
-            V3 q = p + v * 0.03f;
-            float l = len(q - p);
-            if (world.raycast(p, (q - p) / l, l, t, nullptr, true)) {
-                blockAt = p + (q - p) * (t / l);
-                blocked = len(blockAt - eye()) > 3 && len(blockAt - target) > 1.5f;
-                break;
-            }
-            p = q;
-            v.y -= g * 0.03f;
-        }
     }
     bool fire() {
         if (reload > 0) return false;
@@ -297,7 +281,7 @@ struct Game {
         if (in.l) v -= right();
         v += right() * in.mx + f * in.my;
         if (len2(v) > 1) v = norm(v);  // a stick pushed part way walks slower
-        v *= in.fast ? RUN : WALK;
+        v *= WALK;
         world.walk(me, v, in.jump, dt);
         float l = std::sqrt(me.pos.x * me.pos.x + me.pos.z * me.pos.z);
         if (l > 48) { me.pos.x *= 48 / l; me.pos.z *= 48 / l; }
@@ -355,10 +339,10 @@ struct Game {
             }
             if (o.state == 1 || o.state == 2) sparks(o.pos, 1, 0.13f, 0.8f, TEAL * 2, 0.7f, -0.5f);
         }
-        if (state == PLAY && found == ORBS) {
+        if (state == PLAY && !won && found == ORBS) {
             bool all = true;
             for (const Orb& o : orbs) all &= o.state == 3;
-            if (all) { state = WIN; winT = 0; audio.play(S_FANFARE, 1.2f); }
+            if (all) { won = true; state = WIN; winT = 0; winSel = 0; audio.play(S_FANFARE, 1.2f); }
         }
     }
     static std::string lower(std::string s) { for (char& c : s) c = (char)tolower(c); return s; }
@@ -413,7 +397,6 @@ struct Game {
         sense = std::max(0.0f, sense - dt);
         senseCd = std::max(0.0f, senseCd - dt);
         msgT = std::max(0.0f, msgT - dt);
-        fov += ((in.zoom && state == PLAY ? 0.42f : 1.05f) - fov) * (1 - std::exp(-dt * 12));
         for (size_t i = 0; i < flashes.size();) { flashes[i].second -= dt; if (flashes[i].second <= 0) { flashes[i] = flashes.back(); flashes.pop_back(); } else i++; }
         acc += std::min(sdt, 0.1f);
         int n = 0;
@@ -433,9 +416,10 @@ struct Game {
     }
     // First person sees the cannon, arm and body; the title and win screens see the whole figure.
     void drawPlayer(Scene& s) {
-        V3 f = norm(V3(barrelDir.x, 0, barrelDir.z) + V3(std::sin(yaw), 0, -std::cos(yaw)) * 0.01f), r = right();
-        Q qb = axisAngle({0, 1, 0}, std::atan2(f.x, f.z)) * axisAngle({1, 0, 0}, -std::asin(clampf(barrelDir.y, -1, 1)));
-        V3 gun = pivot() - barrelDir * (gunBack + 0.14f * recoil);
+        V3 dir = look(), fy(std::sin(yaw), 0, -std::cos(yaw)), r = right();
+        Q qy = axisAngle({0, 1, 0}, std::atan2(fy.x, fy.z));
+        Q qb = qy * axisAngle({1, 0, 0}, -pitch);
+        V3 gun = pivot() - dir * (0.14f * recoil);
         s.meshes.push_back({MESH_BARREL, trs(gun, toM3(qb), V3(GUN)), {0.52f, 0.42f, 0.27f}, 0.62f, V3(), 0.85f});
         V3 coat(0.16f, 0.20f, 0.34f), skin(0.78f, 0.56f, 0.42f), dark(0.14f, 0.11f, 0.10f), leather(0.36f, 0.20f, 0.10f);
         auto limb = [&](V3 a, V3 b, float w, V3 c) {
@@ -444,9 +428,8 @@ struct Game {
             Q q = axisAngle({0, 1, 0}, std::atan2(d.x, d.z)) * axisAngle({1, 0, 0}, -std::asin(clampf(d.y / l, -1, 1)));
             box(s, (a + b) * 0.5f, q, {w, w, l * 0.5f}, c, M_PLASTER);
         };
-        V3 fy(std::sin(yaw), 0, -std::cos(yaw)), b = feet - fy * 0.16f;
-        Q qy = axisAngle({0, 1, 0}, std::atan2(fy.x, fy.z));
-        V3 grip = gun + barrelDir * 0.30f - cross(r, barrelDir) * 0.14f;  // left hand steadies the barrel from below
+        V3 b = feet - fy * 0.16f;
+        V3 grip = gun + dir * 0.30f - cross(r, dir) * 0.14f;  // left hand steadies the barrel from below
         limb(b + V3(0, 1.28f, 0) - r * 0.24f, grip - r * 0.10f, 0.055f, coat);
         box(s, grip - r * 0.04f, qb, {0.075f, 0.045f, 0.055f}, skin, M_PLASTER);
         box(s, b + V3(0, 1.08f, 0), qy, {0.23f, 0.32f, 0.13f}, coat, M_PLASTER);
@@ -478,8 +461,8 @@ struct Game {
         } else {
             s.cam.pos = eye();
             s.cam.dir = look();
-            s.cam.fov = fov;
-            float k = shake * shake * SHAKE * (fov / 1.05f);  // less when zoomed in
+            s.cam.fov = 1.05f;
+            float k = shake * shake * SHAKE;
             s.cam.dir = norm(s.cam.dir + V3(std::sin(time * 61), std::sin(time * 73 + 1), std::sin(time * 67 + 2)) * k);
         }
 
@@ -562,7 +545,7 @@ struct Game {
             if (narrow) {
                 Renderer::band(s, 0, y0 + 28 * u, W, 174 * u, ink, 0.45f);
                 R.text(s, cx, y0 + 44 * u, 74 * u, "Seven Orbs", CREAM, 1, 0.5f, 1);
-                R.text(s, cx, y0 + 144 * u, 19.5f * u, "They are hidden inside. Break it open to find them.", GOLD, 1, 0.5f);
+                R.text(s, cx, y0 + 144 * u, 19.5f * u, "Break stuff to find them.", GOLD, 1, 0.5f);
                 optW = 280 * u; optH = 62 * u;
                 for (int i = 0; i < KINDS; i++) {
                     bool on = i == kind;
@@ -573,22 +556,20 @@ struct Game {
                     R.text(s, optX[i], optY[i] + optH * 0.5f - 26 * u * 0.62f, 26 * u, kKind[i].name, on ? GOLD : CREAM, on ? 1 : 0.75f, 0.5f);
                 }
                 Renderer::band(s, 0, y1 - 208 * u, W, 188 * u, ink, 0.5f);
+                Touch::drawMenuBtn(s, R, touch.titlePlay, "Start", GOLD, true);
                 if (touchUi) {
-                    Touch::drawMenuBtn(s, R, touch.titlePlay, "Play", GOLD, true);
-                    R.text(s, cx, y1 - 102 * u, 19 * u, "Drag left to walk    Drag right to look", CREAM, 0.9f, 0.5f);
+                    R.text(s, cx, y1 - 102 * u, 19 * u, "Drag left circle to walk    Drag right circle to look", CREAM, 0.9f, 0.5f);
                     R.text(s, cx, y1 - 70 * u, 19 * u, "Tap a structure or swipe to choose", CREAM, 0.9f, 0.5f);
                 } else {
-                    float bl = 0.75f + 0.25f * std::sin(time * 3.5f);
-                    R.text(s, cx, y1 - 186 * u, 26 * u, padUi ? std::string("D-pad to choose, ") + btn(PAD_A) + " to start" : "Click or arrows to choose, Enter to start", CREAM, bl, 0.5f);
-                    R.text(s, cx, y1 - 134 * u, 18 * u, padUi ? std::string("Left stick walk    Right stick look    ") + (padPS ? "R2 fire    L2 zoom" : "RT fire    LT zoom")
+                    R.text(s, cx, y1 - 102 * u, 18 * u, padUi ? std::string("Left stick walk    Right stick look    ") + (padPS ? "R2 fire" : "RT fire")
                                   : "Mouse aim    Click fire    WASD walk    Space jump", CREAM, 0.9f, 0.5f);
-                    R.text(s, cx, y1 - 100 * u, 18 * u, padUi ? std::string(btn(PAD_A)) + " jump    " + btn(PAD_Y) + " ammo    " + btn(PAD_X) + " sense    " + btn(PAD_START) + " pause"
+                    R.text(s, cx, y1 - 70 * u, 18 * u, padUi ? std::string(btn(PAD_A)) + " jump    " + btn(PAD_Y) + " ammo    " + btn(PAD_X) + " sense    " + btn(PAD_START) + " pause"
                                   : "1 / 2 ammo    E sense orbs    Esc pause", CREAM, 0.9f, 0.5f);
                 }
             } else {
                 Renderer::band(s, cx - 620 * u, y0 + 40 * u, 1240 * u, 190 * u, ink, 0.45f);
                 R.text(s, cx, y0 + 58 * u, 84 * u, "Seven Orbs", CREAM, 1, 0.5f, 1);
-                R.text(s, cx, y0 + 170 * u, 25 * u, "They are hidden inside. Break it open to find them.", GOLD, 1, 0.5f);
+                R.text(s, cx, y0 + 170 * u, 25 * u, "Break stuff to find them.", GOLD, 1, 0.5f);
                 optH = 58 * u; optW = 290 * u;
                 for (int i = 0; i < KINDS; i++) {
                     bool on = i == kind;
@@ -599,16 +580,14 @@ struct Game {
                     R.text(s, optX[i], optY[i] + 11 * u, 28 * u, kKind[i].name, on ? GOLD : CREAM, on ? 1 : 0.75f, 0.5f);
                 }
                 Renderer::band(s, cx - 620 * u, y1 - 206 * u, 1240 * u, 176 * u, ink, 0.5f);
+                Touch::drawMenuBtn(s, R, touch.titlePlay, "Start", GOLD, true);
                 if (touchUi) {
-                    Touch::drawMenuBtn(s, R, touch.titlePlay, "Play", GOLD, true);
-                    R.text(s, cx, y1 - 110 * u, 20 * u, "Drag left to walk (push further to run)    Drag right to look", CREAM, 0.9f, 0.5f);
-                    R.text(s, cx, y1 - 76 * u, 20 * u, "Tap a structure or swipe to choose    Buttons to fire, jump, zoom and sense orbs", CREAM, 0.9f, 0.5f);
+                    R.text(s, cx, y1 - 110 * u, 20 * u, "Drag left circle to walk    Drag right circle to look", CREAM, 0.9f, 0.5f);
+                    R.text(s, cx, y1 - 76 * u, 20 * u, "Tap a structure or swipe to choose    Buttons to fire, jump and sense orbs", CREAM, 0.9f, 0.5f);
                 } else {
-                    float bl = 0.75f + 0.25f * std::sin(time * 3.5f);
-                    R.text(s, cx, y1 - 188 * u, 34 * u, padUi ? std::string("D-pad to choose, ") + btn(PAD_A) + " to start" : "Arrow keys or click to choose, Enter to start", CREAM, bl, 0.5f);
-                    R.text(s, cx, y1 - 128 * u, 20 * u, padUi ? std::string("Left stick walk    Press it to run    Right stick look    ") + (padPS ? "R2 fire    L2 zoom" : "RT fire    LT zoom")
-                                  : "Mouse aim    Left click fire    Right click zoom    WASD walk    Shift run    Space jump", CREAM, 0.9f, 0.5f);
-                    R.text(s, cx, y1 - 92 * u, 20 * u, padUi ? std::string(btn(PAD_A)) + " jump    " + btn(PAD_Y) + " change ammo    " + btn(PAD_X) + " sense orbs    " + btn(PAD_START) + " pause"
+                    R.text(s, cx, y1 - 110 * u, 20 * u, padUi ? std::string("Left stick walk    Right stick look    ") + (padPS ? "R2 fire" : "RT fire")
+                                  : "Mouse aim    Left click fire    WASD walk    Space jump", CREAM, 0.9f, 0.5f);
+                    R.text(s, cx, y1 - 76 * u, 20 * u, padUi ? std::string(btn(PAD_A)) + " jump    " + btn(PAD_Y) + " change ammo    " + btn(PAD_X) + " sense orbs    " + btn(PAD_START) + " pause"
                                   : "1 iron ball    2 explosive shell    E sense orbs    Esc pause    F11 full screen", CREAM, 0.9f, 0.5f);
                 }
             }
@@ -618,39 +597,30 @@ struct Game {
             float a = clampf(winT * 1.5f, 0, 1);
             if (narrow) {
                 float top = std::max(y0 + 50 * u, H * 0.16f);
-                float bandH = touchUi ? 550 * u : 460 * u;
-                Renderer::band(s, 0, top, W, bandH, ink, 0.62f * a);
+                Renderer::band(s, 0, top, W, 550 * u, ink, 0.62f * a);
                 R.text(s, cx, top + 24 * u, 56 * u, "All orbs found", CREAM, a, 0.5f, 1);
                 Renderer::glow(s, cx, top + 188 * u, 128 * u, TEAL, 0.35f * a);
                 R.text(s, cx, top + 126 * u, 108 * u, rank(), GOLD, a, 0.5f, 1);
                 R.text(s, cx, top + 286 * u, 26 * u, std::to_string(shots) + " shots     " + clock(playTime), CREAM, a, 0.5f);
                 R.text(s, cx, top + 328 * u, 19 * u, std::to_string(standing()) + "% of the " + kKind[kind].noun + " is still standing", CREAM, 0.85f * a, 0.5f);
-                if (touchUi) touch.drawWin(s, R, kKind[kind].noun, a);
-                else R.text(s, cx, top + 388 * u, 21 * u, (padUi ? std::string("Press ") + btn(PAD_A) : std::string("Click")) + " for a new " + kKind[kind].noun + "   " + (padUi ? btn(PAD_X) : "C") + " choose", TEAL, a * (0.75f + 0.25f * std::sin(time * 3.5f)), 0.5f);
             } else {
-                Renderer::band(s, cx - 560 * u, 170 * u, 1120 * u, (touchUi ? 495 : 470) * u, ink, 0.62f * a);
+                Renderer::band(s, cx - 560 * u, 170 * u, 1120 * u, 495 * u, ink, 0.62f * a);
                 R.text(s, cx, 195 * u, 72 * u, "All orbs found", CREAM, a, 0.5f, 1);
                 Renderer::glow(s, cx, 385 * u, 150 * u, TEAL, 0.35f * a);
                 R.text(s, cx, 315 * u, 120 * u, rank(), GOLD, a, 0.5f, 1);
                 R.text(s, cx, 485 * u, 28 * u, std::to_string(shots) + " shots     " + clock(playTime), CREAM, a, 0.5f);
                 R.text(s, cx, 530 * u, 20 * u, std::to_string(standing()) + "% of the " + kKind[kind].noun + " is still standing", CREAM, 0.85f * a, 0.5f);
-                if (touchUi) touch.drawWin(s, R, kKind[kind].noun, a);
-                else R.text(s, cx, 585 * u, 24 * u, (padUi ? std::string("Press ") + btn(PAD_A) : std::string("Click")) + " for a new " + kKind[kind].noun + "     " + (padUi ? btn(PAD_X) : "C") + " to choose another", TEAL, a * (0.75f + 0.25f * std::sin(time * 3.5f)), 0.5f);
             }
+            touch.drawWin(s, R, a, winSel);
             return;
         }
         // crosshair with reload ring
         float ready = 1 - reload / (ammo == 2 ? 0.9f : 0.65f), cy = H / 2;
-        if (!(paused && touchUi)) {
+        if (!paused) {
             V3 ac = ammo == 2 ? V3(1, 0.5f, 0.25f) : CREAM;
             Renderer::ring(s, cx, cy, 19 * u, 0.86f, 1, ink, 0.45f);
             Renderer::ring(s, cx, cy, 18 * u, 0.88f, clampf(ready, 0, 1), ac, 0.95f);
             Renderer::ring(s, cx, cy, 3 * u, 0, 1, ac, 0.95f);
-            float bx, by;
-            if (blocked && R.project(blockAt, bx, by)) {
-                Renderer::ring(s, bx, by, 9 * u, 0.6f, 1, V3(1, 0.3f, 0.2f), 0.9f);
-                R.text(s, bx + 14 * u, by - 10 * u, 15 * u, "blocked", V3(1, 0.55f, 0.45f), 0.9f);
-            }
         }
         // orbs, top centre
         float orbStep = narrow ? 42 * u : 46 * u;
@@ -693,7 +663,7 @@ struct Game {
             Renderer::band(s, cx - bw * 0.5f, msgY, bw, 92 * u, ink, 0.5f * a);
             R.text(s, cx, msgY + 8 * u, (narrow ? 28 : 34) * u, msg, TEAL, a, 0.5f);
             R.text(s, cx, msgY + 54 * u, (narrow ? 18 : 20) * u, sub, CREAM, a, 0.5f);
-        } else if (playTime < 9 && shots == 0 && !(paused && touchUi)) {
+        } else if (playTime < 9 && shots == 0 && !paused) {
             if (touchUi || narrow) {
                 float bw = narrow ? W : 680 * u;
                 Renderer::band(s, cx - bw * 0.5f, msgY, bw, 64 * u, ink, 0.32f);
@@ -704,17 +674,9 @@ struct Game {
             }
         }
         if (paused) {
-            if (touchUi) {
-                float titleY = touch.pauseBtn[0].y - touch.pauseBtn[0].h * 0.5f - 88 * u;
-                R.text(s, cx, titleY, 64 * u, "Paused", CREAM, 1, 0.5f, 1);
-                touch.drawPause(s, R, kKind[kind].noun, audio.muted);
-            } else {
-                R.text(s, cx, H * 0.34f, 64 * u, "Paused", CREAM, 1, 0.5f, 1);
-                R.text(s, cx, H * 0.34f + 96 * u, 24 * u, padUi ? std::string("Press ") + btn(PAD_A) + " to continue" : "Click to continue", CREAM, 1, 0.5f);
-                std::string fresh = std::string(" new ") + kKind[kind].noun + "     ";
-                R.text(s, cx, H * 0.34f + 136 * u, 21 * u, padUi ? btn(PAD_Y) + fresh + btn(PAD_X) + " choose another     " + (WEB ? "" : std::string(btn(PAD_BACK)) + " quit")
-                              : "N" + fresh + "C choose another     M mute     F11 full screen" + (WEB ? "" : "     Esc quit"), CREAM, 0.85f, 0.5f);
-            }
+            float titleY = touch.pauseBtn[0].y - touch.pauseBtn[0].h * 0.5f - 88 * u;
+            R.text(s, cx, titleY, 64 * u, "Paused", CREAM, 1, 0.5f, 1);
+            touch.drawPause(s, R, audio.muted, pauseSel);
         }
     }
     int standing() const { return world.origPieces ? (int)(100.0f * world.stats.attached / world.origPieces + 0.5f) : 100; }
@@ -918,7 +880,7 @@ struct PadTest {
         SDL_Joystick* j = p.dev ? SDL_GameControllerGetJoystick(p.dev) : nullptr;
         auto axis = [&](int i, int v) { SDL_JoystickSetVirtualAxis(j, i, (int16_t)v); };
         auto tap = [&](int at, int btn) { if (f == at) SDL_JoystickSetVirtualButton(j, btn, 1); if (f == at + 4) SDL_JoystickSetVirtualButton(j, btn, 0); };
-        if (f == 5) { axis(PAD_LT, -32768); axis(PAD_RT, -32768); check(g.padUi, "gamepad detected, prompts switched"); }
+        if (f == 5) { axis(PAD_RT, -32768); check(g.padUi, "gamepad detected, prompts switched"); }
         tap(6, SDL_CONTROLLER_BUTTON_DPAD_LEFT);
         if (f == 9) check(g.kind == KINDS - 1 && g.state == Game::TITLE, "D-pad chooses another structure");
         tap(11, SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
@@ -933,8 +895,7 @@ struct PadTest {
         if (f == 170) { check(g.pitch - b > 0.2f, "right stick up looks up"); axis(3, 0); }
         if (f == 175) { check(g.shots == 0, "nothing fired yet"); axis(PAD_RT, 32767); }
         if (f == 180) axis(PAD_RT, -32768);
-        if (f == 190) { check(g.shots == 1, "right trigger fires once"); axis(PAD_LT, 32767); }
-        if (f == 210) { check(g.fov < 0.6f, "left trigger zooms"); axis(PAD_LT, -32768); }
+        if (f == 190) check(g.shots == 1, "right trigger fires once");
         tap(215, PAD_Y);
         if (f == 222) check(g.ammo == 2, "Y changes ammo");
         tap(225, PAD_X);
@@ -989,23 +950,16 @@ struct TouchTest {
         tap(28, 0, t.titlePlay.x, t.titlePlay.y);
         if (f == 34) check(g.state == Game::PLAY && g.me.pos.y < 0.01f && g.shots == 0, "Play button starts without jumping or firing");
 
-        // Virtual joystick walk, then sprint past outer edge.
+        // Virtual joystick walk.
         if (f == 38) { a = g.feet.z; down(0, t.baseX, t.baseY); }
         if (f == 39) move(0, t.baseX, t.baseY - t.stickR);
-        if (f == 99) { check(std::fabs(a - g.feet.z - WALK) < 0.7f, "left joystick walks forward at full speed"); a = g.feet.z; move(0, t.baseX, t.baseY - t.stickR * 1.4f); }
-        if (f == 159) { check(a - g.feet.z > WALK + 1.5f, "pushing past edge runs faster"); up(0, t.baseX, t.baseY - t.stickR * 1.4f); }
+        if (f == 99) { check(std::fabs(a - g.feet.z - WALK) < 0.7f, "left joystick walks forward at full speed"); up(0, t.baseX, t.baseY - t.stickR); }
 
-        // Direct drag look on right half.
-        if (f == 165) { b = g.yaw; down(1, W * 0.65f, H * 0.45f); }
-        if (f == 167) move(1, W * 0.65f + std::min(W, H) * 0.25f, H * 0.45f);
-        if (f == 170) { check(g.yaw - b > 0.6f, "drag right turns right"); b = g.pitch; move(1, W * 0.65f + std::min(W, H) * 0.25f, H * 0.45f - std::min(W, H) * 0.15f); }
-        if (f == 174) { check(g.pitch - b > 0.25f, "drag up looks up"); up(1, W * 0.65f + std::min(W, H) * 0.25f, H * 0.45f - std::min(W, H) * 0.15f); }
-
-        // Zoom toggle on and off.
-        tap(178, 1, t.btnZoom.x, t.btnZoom.y);
-        if (f == 202) check(g.fov < 0.6f && t.zoom, "Zoom button toggles zoom on");
-        tap(204, 1, t.btnZoom.x, t.btnZoom.y);
-        if (f == 230) check(g.fov > 0.9f && !t.zoom, "Zoom button toggles zoom off");
+        // Right look circle: turn right, then look up.
+        if (f == 165) { b = g.yaw; down(1, t.lookBaseX, t.lookBaseY); }
+        if (f == 166) move(1, t.lookBaseX + t.lookR, t.lookBaseY);
+        if (f == 190) { check(g.yaw - b > 0.6f, "right look circle turns right"); b = g.pitch; move(1, t.lookBaseX, t.lookBaseY - t.lookR); }
+        if (f == 210) { check(g.pitch - b > 0.25f, "right look circle up looks up"); up(1, t.lookBaseX, t.lookBaseY - t.lookR); }
 
         // Fire button + aim while holding Fire.
         if (f == 235) { b = g.yaw; down(1, t.btnFire.x, t.btnFire.y); }
@@ -1023,28 +977,31 @@ struct TouchTest {
         if (f == 273) check(g.sense > 0, "Sense button senses orbs");
         tap(278, 1, t.btnJump.x, t.btnJump.y);
         if (f > 278 && f < 325) top = std::max(top, g.feet.y);
-        if (f == 325) check(top > 0.6f, "Jump button jumps");
+        if (f == 325) { check(top > 0.6f, "Jump button jumps"); top = 0; }
+        tap(328, 1, t.btnJump.x, t.btnJump.y);
+        if (f > 328 && f < 375) top = std::max(top, g.feet.y);
+        if (f == 375) check(top > 0.6f, "Jump button jumps a second time");
 
-        // Multi-touch: walk with finger 0 while turning with finger 1 and firing with finger 2.
-        if (f == 330) { ax = g.feet.x; a = g.feet.z; b = g.yaw; down(0, t.baseX, t.baseY); down(1, W * 0.62f, H * 0.40f); }
-        if (f == 332) { move(0, t.baseX, t.baseY - t.stickR); move(1, W * 0.62f + std::min(W, H) * 0.15f, H * 0.40f); }
-        if (f == 345) down(2, t.btnFire.x, t.btnFire.y);
-        if (f == 348) up(2, t.btnFire.x, t.btnFire.y);
-        if (f == 360) {
+        // Multi-touch: walk with finger 0 while turning with finger 1 (look circle) and firing with finger 2.
+        if (f == 380) { ax = g.feet.x; a = g.feet.z; b = g.yaw; down(0, t.baseX, t.baseY); down(1, t.lookBaseX, t.lookBaseY); }
+        if (f == 382) { move(0, t.baseX, t.baseY - t.stickR); move(1, t.lookBaseX + t.lookR, t.lookBaseY); }
+        if (f == 395) down(2, t.btnFire.x, t.btnFire.y);
+        if (f == 398) up(2, t.btnFire.x, t.btnFire.y);
+        if (f == 410) {
             check(std::hypot(g.feet.x - ax, g.feet.z - a) > 0.5f && g.yaw - b > 0.25f && g.shots >= 2, "multi-touch walks, aims and fires together");
-            up(0, t.baseX, t.baseY - t.stickR); up(1, W * 0.62f + std::min(W, H) * 0.15f, H * 0.40f);
+            up(0, t.baseX, t.baseY - t.stickR); up(1, t.lookBaseX + t.lookR, t.lookBaseY);
         }
 
-        // Pause menu: Pause -> Mute -> Continue -> Pause -> Choose another.
-        tap(366, 0, t.btnPause.x, t.btnPause.y);
-        if (f == 372) check(g.paused, "Pause button pauses");
-        tap(376, 0, t.pauseBtn[Touch::PA_MUTE].x, t.pauseBtn[Touch::PA_MUTE].y);
-        if (f == 382) check(g.audio.muted, "Sound button mutes audio");
-        tap(386, 0, t.pauseBtn[Touch::PA_CONTINUE].x, t.pauseBtn[Touch::PA_CONTINUE].y);
-        if (f == 392) check(!g.paused, "Continue button resumes");
-        tap(396, 0, t.btnPause.x, t.btnPause.y);
-        tap(404, 0, t.pauseBtn[Touch::PA_CHOOSE].x, t.pauseBtn[Touch::PA_CHOOSE].y);
-        if (f == 412) { check(g.state == Game::TITLE && !g.paused, "Choose another returns to title"); printf(fails ? "touch: FAILED\n" : "touch: all passed\n"); return false; }
+        // Pause menu: Pause -> Mute -> Continue -> Pause -> Quit to main menu.
+        tap(416, 0, t.btnPause.x, t.btnPause.y);
+        if (f == 422) check(g.paused, "Pause button pauses");
+        tap(426, 0, t.pauseBtn[Touch::PA_MUTE].x, t.pauseBtn[Touch::PA_MUTE].y);
+        if (f == 432) check(g.audio.muted, "Sound button mutes audio");
+        tap(436, 0, t.pauseBtn[Touch::PA_CONTINUE].x, t.pauseBtn[Touch::PA_CONTINUE].y);
+        if (f == 442) check(!g.paused, "Continue button resumes");
+        tap(446, 0, t.btnPause.x, t.btnPause.y);
+        tap(454, 0, t.pauseBtn[Touch::PA_MENU].x, t.pauseBtn[Touch::PA_MENU].y);
+        if (f == 462) { check(g.state == Game::TITLE && !g.paused, "Quit to main menu returns to title"); printf(fails ? "touch: FAILED\n" : "touch: all passed\n"); return false; }
         return true;
     }
 };
@@ -1073,18 +1030,18 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--bench") && i + 1 < argc) bench = atof(argv[++i]);
         else { printf("usage: %s [--windowed] [--size WxH] [--structure mansion|lighthouse|ship|conservatory] [--seed N] [--bench SECONDS] [--padtest] [--touchtest] [--capture DIR] [--gles]\n", argv[0]); return 1; }
     }
-    bool cap = !capDir.empty();
+    bool cap = !capDir.empty(), headless = cap || padTest || touchTest || bench > 0;
     if (padTest) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");  // handle touch directly without synthetic mouse clicks
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
     SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");  // render at full resolution on scaled Windows displays
-    if (SDL_Init(SDL_INIT_VIDEO | (cap ? 0 : SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER))) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
+    if (SDL_Init(SDL_INIT_VIDEO | (headless ? 0 : SDL_INIT_AUDIO) | (cap ? 0 : SDL_INIT_GAMECONTROLLER))) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, gles ? 0 : 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, gles ? SDL_GL_CONTEXT_PROFILE_ES : SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
-    uint32_t wf = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | (cap || padTest || touchTest || bench > 0 ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN) | (cap || windowed ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+    uint32_t wf = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | (headless ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN) | (cap || windowed ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
     static SDL_Window* win = SDL_CreateWindow("Seven Orbs", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, winW, winH, wf);
     if (!win || !SDL_GL_CreateContext(win)) { fprintf(stderr, "Could not create an OpenGL 3.3 window: %s\n", SDL_GetError()); return 1; }
 #ifndef __EMSCRIPTEN__
@@ -1096,8 +1053,8 @@ int main(int argc, char** argv) {
     g.kind = kind;
     if (cap) { R.autoScale = false; R.resize(winW, winH); int r = capture(g, R, capDir, seed); SDL_Quit(); return r; }
 
-    if (!g.audio.init()) fprintf(stderr, "No audio device: %s\n", SDL_GetError());
-    SDL_GL_SetSwapInterval(bench > 0 || padTest || touchTest ? 0 : 1);
+    if (!headless && !g.audio.init()) fprintf(stderr, "No audio device: %s\n", SDL_GetError());
+    SDL_GL_SetSwapInterval(headless ? 0 : 1);
     g.start(seed);
 #ifdef __EMSCRIPTEN__
     g.touchUi = EM_ASM_INT({ return window.matchMedia && window.matchMedia('(pointer: coarse)').matches ? 1 : 0; }) != 0;
@@ -1108,7 +1065,7 @@ int main(int argc, char** argv) {
     static PadTest test;
     static TouchTest ttest;
     static bool clicked = false;  // a quick click can press and release within one frame
-    static bool mouseFire = false, mouseZoom = false, padRun = false, padJumpHeld = false;
+    static bool mouseFire = false, padJumpHeld = false;
     if (padTest) { pad.virtualOnly = true; test.attach(); }
     static Scene s;
     static bool quit = false;
@@ -1127,22 +1084,40 @@ int main(int argc, char** argv) {
     };
     static auto pause = [](bool p) {
         g.paused = p;
-        mouseFire = mouseZoom = padRun = false;
+        if (p) g.pauseSel = Touch::PA_CONTINUE;
+        mouseFire = false;
         padJumpHeld = true;
         g.touch.clearFingers();
-        if (p || g.state != Game::PLAY) g.touch.zoom = false;
         SDL_SetRelativeMouseMode(!p && g.state == Game::PLAY && !g.touchUi ? SDL_TRUE : SDL_FALSE);
     };
-    // The main button: start, continue, or the next mansion. Returns false during play.
+    // The main button: start, continue, or keep breaking after winning. Returns false during play.
     static auto confirm = [] {
         if (g.state == Game::TITLE) { g.state = Game::PLAY; pause(false); }
-        else if (g.state == Game::WIN) { if (g.winT > 1.2f) { g.start(++seed); g.state = Game::PLAY; pause(false); } }
+        else if (g.state == Game::WIN) { if (g.winT > 1.2f) { g.shells = std::max(g.shells, 100); g.state = Game::PLAY; pause(false); } }
         else if (g.paused) pause(false);
         else return false;
         return true;
     };
     // Back to the title screen to choose another structure.
     static auto toTitle = [] { if (g.paused || (g.state == Game::WIN && g.winT > 1.2f)) { g.state = Game::TITLE; pause(false); g.start(++seed); } };
+    static auto runPause = [](int act) {
+        if (act == Touch::PA_CONTINUE) pause(false);
+        else if (act == Touch::PA_MENU) toTitle();
+        else if (act == Touch::PA_MUTE) { g.audio.muted = !g.audio.muted; g.audio.play(S_CLICK, 0.5f); }
+        else if (act == Touch::PA_FULL) toggleFullscreen();
+        else if (act == Touch::PA_QUIT && !WEB) quit = true;
+    };
+    static auto runWin = [](int act) {
+        if (g.state != Game::WIN || g.winT <= 1.2f) return;
+        if (act == 0) confirm();
+        else toTitle();
+    };
+    static auto winToHud = [](int wx, int wy, float& hx, float& hy) {
+        int ww, wh;
+        SDL_GetWindowSize(win, &ww, &wh);
+        hx = (float)wx * R.W / std::max(1, ww);
+        hy = (float)wy * R.H / std::max(1, wh);
+    };
     static bool layoutReady = false;
     static const double t0 = ms();
     static int benchFrames = 0;
@@ -1165,27 +1140,43 @@ int main(int argc, char** argv) {
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) quit = true;
             else if (e.type == SDL_WINDOWEVENT && (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST || e.window.event == SDL_WINDOWEVENT_HIDDEN || e.window.event == SDL_WINDOWEVENT_MINIMIZED) && g.state == Game::PLAY) pause(true);
-            else if (e.type == SDL_MOUSEMOTION && e.motion.which != SDL_TOUCH_MOUSEID && g.state == Game::PLAY && !g.paused) {
-                float k = 0.0021f * g.fov / 1.05f;
-                g.yaw += e.motion.xrel * k;
-                g.pitch = clampf(g.pitch - e.motion.yrel * k, -LOOK_MAX, LOOK_MAX);
+            else if (e.type == SDL_MOUSEMOTION && e.motion.which != SDL_TOUCH_MOUSEID) {
+                if (g.state == Game::PLAY && !g.paused) {
+                    float k = 0.0021f;
+                    g.yaw += e.motion.xrel * k;
+                    g.pitch = clampf(g.pitch - e.motion.yrel * k, -LOOK_MAX, LOOK_MAX);
+                } else if (g.paused) {
+                    float hx, hy;
+                    winToHud(e.motion.x, e.motion.y, hx, hy);
+                    for (int i = 0; i < Touch::PA_COUNT; i++) if (g.touch.pauseShow[i] && g.touch.pauseBtn[i].hit(hx, hy)) { g.pauseSel = i; break; }
+                } else if (g.state == Game::WIN) {
+                    float hx, hy;
+                    winToHud(e.motion.x, e.motion.y, hx, hy);
+                    if (g.touch.winNew.hit(hx, hy)) g.winSel = 0;
+                    else if (g.touch.winChoose.hit(hx, hy)) g.winSel = 1;
+                }
             } else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.which != SDL_TOUCH_MOUSEID) {
                 g.padUi = g.touchUi = false;
                 if (g.state == Game::PLAY && !g.paused) SDL_SetRelativeMouseMode(SDL_TRUE);
-                int over = -1;
-                if (g.state == Game::TITLE) {  // the event is in window units, the names in pixels
-                    int ww, wh;
-                    SDL_GetWindowSize(win, &ww, &wh);
-                    float x = (float)e.button.x * R.W / std::max(1, ww), y = (float)e.button.y * R.H / std::max(1, wh);
+                if (g.state == Game::TITLE) {
+                    float x, y;
+                    winToHud(e.button.x, e.button.y, x, y);
+                    int over = -1;
                     for (int i = 0; i < KINDS; i++) if (std::fabs(x - g.optX[i]) < g.optW / 2 && y > g.optY[i] && y < g.optY[i] + g.optH) over = i;
-                }
-                if (over >= 0 && over != g.kind) g.choose(over, seed);
-                else if (confirm()) {}
-                else if (e.button.button == 1) mouseFire = clicked = true;
-                else if (e.button.button == 3) mouseZoom = true;
+                    if (over >= 0) g.choose(over, seed);
+                    else if (g.touch.titlePlay.hit(x, y)) confirm();
+                } else if (g.paused) {
+                    float x, y;
+                    winToHud(e.button.x, e.button.y, x, y);
+                    for (int i = 0; i < Touch::PA_COUNT; i++) if (g.touch.pauseShow[i] && g.touch.pauseBtn[i].hit(x, y)) { runPause(i); break; }
+                } else if (g.state == Game::WIN) {
+                    float x, y;
+                    winToHud(e.button.x, e.button.y, x, y);
+                    if (g.touch.winNew.hit(x, y)) runWin(0);
+                    else if (g.touch.winChoose.hit(x, y)) runWin(1);
+                } else if (e.button.button == 1) mouseFire = clicked = true;
             } else if (e.type == SDL_MOUSEBUTTONUP && e.button.which != SDL_TOUCH_MOUSEID) {
                 if (e.button.button == 1) mouseFire = false;
-                if (e.button.button == 3) mouseZoom = false;
             } else if (e.type == SDL_MOUSEWHEEL && g.state == Game::TITLE) { if (e.wheel.y) g.choose(g.kind + (e.wheel.y < 0 ? 1 : -1), seed); }
             else if (e.type == SDL_MOUSEWHEEL && g.state == Game::PLAY && !g.paused) { g.ammo = 3 - g.ammo; g.audio.play(S_CLICK, 0.5f); }
             else if (e.type == SDL_FINGERDOWN || e.type == SDL_FINGERMOTION || e.type == SDL_FINGERUP) {
@@ -1212,35 +1203,33 @@ int main(int argc, char** argv) {
                     if (g.state == Game::TITLE) {
                         int over = -1;
                         for (int i = 0; i < KINDS; i++) if (std::fabs(tx - g.optX[i]) < g.optW / 2 && ty > g.optY[i] && ty < g.optY[i] + g.optH) over = i;
-                        if (over >= 0 && over != g.kind) g.choose(over, seed);
-                        else confirm();
+                        if (over >= 0) g.choose(over, seed);
+                        else if (g.touch.titlePlay.hit(tx, ty, 1.08f)) confirm();
                     } else if (g.paused) {
-                        for (int i = 0; i < Touch::PA_COUNT; i++) {
-                            if (!g.touch.pauseShow[i] || !g.touch.pauseBtn[i].hit(tx, ty, 1.08f)) continue;
-                            if (i == Touch::PA_CONTINUE) pause(false);
-                            else if (i == Touch::PA_NEW) { g.start(++seed); pause(false); }
-                            else if (i == Touch::PA_CHOOSE) toTitle();
-                            else if (i == Touch::PA_MUTE) { g.audio.muted = !g.audio.muted; g.audio.play(S_CLICK, 0.5f); }
-                            else if (i == Touch::PA_FULL) toggleFullscreen();
-                            else if (i == Touch::PA_QUIT && !WEB) quit = true;
-                            break;
-                        }
-                    } else if (g.state == Game::WIN && g.winT > 1.2f) {
-                        if (g.touch.winNew.hit(tx, ty, 1.08f)) confirm();
-                        else if (g.touch.winChoose.hit(tx, ty, 1.08f)) toTitle();
+                        for (int i = 0; i < Touch::PA_COUNT; i++) if (g.touch.pauseShow[i] && g.touch.pauseBtn[i].hit(tx, ty, 1.08f)) { runPause(i); break; }
+                    } else if (g.state == Game::WIN) {
+                        if (g.touch.winNew.hit(tx, ty, 1.08f)) runWin(0);
+                        else if (g.touch.winChoose.hit(tx, ty, 1.08f)) runWin(1);
                     }
                 }
             } else if (e.type == SDL_KEYDOWN && !e.key.repeat) {
                 int k = e.key.keysym.scancode;
                 g.padUi = g.touchUi = false;
-                if (k == SDL_SCANCODE_ESCAPE) { if (g.state == Game::PLAY && !g.paused) pause(true); else if (!WEB) quit = true; }
+                if (k == SDL_SCANCODE_ESCAPE) {
+                    if (g.state == Game::PLAY) pause(!g.paused);
+                    else if (!WEB) quit = true;
+                }
                 else if (k == SDL_SCANCODE_F11) toggleFullscreen();
                 else if (k == SDL_SCANCODE_M) g.audio.muted = !g.audio.muted;
                 else if (g.state == Game::TITLE && (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_A)) g.choose(g.kind - 1, seed);
                 else if (g.state == Game::TITLE && (k == SDL_SCANCODE_RIGHT || k == SDL_SCANCODE_D)) g.choose(g.kind + 1, seed);
+                else if (g.paused && (k == SDL_SCANCODE_UP || k == SDL_SCANCODE_W)) { g.pauseSel = g.touch.stepPause(g.pauseSel, -1); g.audio.play(S_CLICK, 0.4f); }
+                else if (g.paused && (k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_S)) { g.pauseSel = g.touch.stepPause(g.pauseSel, 1); g.audio.play(S_CLICK, 0.4f); }
+                else if (g.paused && (k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER || k == SDL_SCANCODE_SPACE)) runPause(g.pauseSel);
+                else if (g.state == Game::WIN && (k == SDL_SCANCODE_LEFT || k == SDL_SCANCODE_RIGHT || k == SDL_SCANCODE_UP || k == SDL_SCANCODE_DOWN || k == SDL_SCANCODE_A || k == SDL_SCANCODE_D || k == SDL_SCANCODE_W || k == SDL_SCANCODE_S)) { g.winSel = 1 - g.winSel; g.audio.play(S_CLICK, 0.4f); }
+                else if (g.state == Game::WIN && (k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER || k == SDL_SCANCODE_SPACE)) runWin(g.winSel);
                 else if (k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER) confirm();
-                else if (k == SDL_SCANCODE_C && (g.paused || g.state == Game::WIN)) toTitle();
-                else if (k == SDL_SCANCODE_N && g.paused) { g.start(++seed); pause(false); }
+                else if (k == SDL_SCANCODE_C && g.state == Game::WIN) toTitle();
                 else if (g.state == Game::PLAY && !g.paused) {
                     if (k == SDL_SCANCODE_1 || k == SDL_SCANCODE_2) { g.ammo = k == SDL_SCANCODE_1 ? 1 : 2; g.audio.play(S_CLICK, 0.5f); }
                     if (k == SDL_SCANCODE_E) g.useSense();
@@ -1261,15 +1250,19 @@ int main(int argc, char** argv) {
                 g.padUi = true; g.touchUi = false;
                 if (g.state == Game::TITLE && (b == SDL_CONTROLLER_BUTTON_DPAD_LEFT || b == PAD_LB)) g.choose(g.kind - 1, seed);
                 else if (g.state == Game::TITLE && (b == SDL_CONTROLLER_BUTTON_DPAD_RIGHT || b == PAD_RB)) g.choose(g.kind + 1, seed);
+                else if (wasPaused && b == SDL_CONTROLLER_BUTTON_DPAD_UP) { g.pauseSel = g.touch.stepPause(g.pauseSel, -1); g.audio.play(S_CLICK, 0.4f); }
+                else if (wasPaused && b == SDL_CONTROLLER_BUTTON_DPAD_DOWN) { g.pauseSel = g.touch.stepPause(g.pauseSel, 1); g.audio.play(S_CLICK, 0.4f); }
+                else if (wasPaused && b == PAD_A) runPause(g.pauseSel);
+                else if (wasPaused && b == PAD_START) pause(false);
+                else if (g.state == Game::WIN && (b == SDL_CONTROLLER_BUTTON_DPAD_LEFT || b == SDL_CONTROLLER_BUTTON_DPAD_RIGHT || b == SDL_CONTROLLER_BUTTON_DPAD_UP || b == SDL_CONTROLLER_BUTTON_DPAD_DOWN || b == PAD_LB || b == PAD_RB)) { g.winSel = 1 - g.winSel; g.audio.play(S_CLICK, 0.4f); }
+                else if (g.state == Game::WIN && (b == PAD_A || b == PAD_START)) runWin(g.winSel);
                 else if ((b == PAD_A || b == PAD_START) && confirm()) {}
                 else if (b == PAD_X && (wasPaused || g.state == Game::WIN)) toTitle();
                 else if (b == PAD_START) pause(true);
-                else if (wasPaused && b == PAD_Y) { g.start(++seed); pause(false); }
                 else if (wasPaused && b == PAD_BACK && !WEB) quit = true;
                 else if (g.state == Game::PLAY && !g.paused) {
                     if (b == PAD_Y || b == PAD_LB || b == PAD_RB) { g.ammo = 3 - g.ammo; g.audio.play(S_CLICK, 0.5f); }
                     if (b == PAD_X) g.useSense();
-                    if (b == PAD_LS) padRun = !padRun;
                 }
             }
         }
@@ -1279,16 +1272,13 @@ int main(int argc, char** argv) {
         float padX, padY, lookX, lookY;
         pad.stick(PAD_LX, padX, padY);
         pad.stick(PAD_RX, lookX, lookY);
-        if (padX == 0 && padY == 0) padRun = false;
         if (!pad.button(PAD_A)) padJumpHeld = false;
         if (padX != 0 || padY != 0 || lookX != 0 || lookY != 0 || pad.trigger(PAD_RT)) { g.padUi = true; g.touchUi = false; }
         in.mx = clampf(padX + g.touch.mx, -1.0f, 1.0f);
         in.my = clampf(padY + g.touch.my, -1.0f, 1.0f);
-        in.fast = keys[SDL_SCANCODE_LSHIFT] || padRun || g.touch.run;
         in.jump = keys[SDL_SCANCODE_SPACE] || (pad.button(PAD_A) && !padJumpHeld) || g.touch.jumpActive();
         in.fire = mouseFire || clicked || pad.trigger(PAD_RT) || g.touch.fireActive();
         clicked = false;
-        in.zoom = mouseZoom || pad.trigger(PAD_LT) || g.touch.zoom;
         uint64_t now = SDL_GetPerformanceCounter();
         float dt = std::min(0.1f, (float)((double)(now - last) / (double)SDL_GetPerformanceFrequency()));
         last = now;
@@ -1300,18 +1290,24 @@ int main(int argc, char** argv) {
             if (!ttest.step(g)) return false;
         }
         if (g.state == Game::PLAY && !g.paused) {
-            // Squared response: fine aim near the centre, quick turns at the edge. Slower when zoomed in.
-            float k = std::sqrt(lookX * lookX + lookY * lookY) * dt * g.fov / 1.05f;
+            // Squared response: fine aim near the centre, quick turns at the edge.
+            float k = std::sqrt(lookX * lookX + lookY * lookY) * dt;
             g.yaw += lookX * k * PAD_TURN;
             g.pitch = clampf(g.pitch + lookY * k * PAD_TURN * 0.65f, -LOOK_MAX, LOOK_MAX);
+            if (g.touch.lx != 0 || g.touch.ly != 0) {
+                float lm = std::sqrt(g.touch.lx * g.touch.lx + g.touch.ly * g.touch.ly);
+                float tk = (0.25f + 0.75f * lm) * dt * 2.8f;
+                g.yaw += g.touch.lx * tk;
+                g.pitch = clampf(g.pitch + g.touch.ly * tk * 0.65f, -LOOK_MAX, LOOK_MAX);
+            }
             if (g.touch.lookDx != 0 || g.touch.lookDy != 0) {
-                float tk = 3.2f / std::max(1.0f, std::min(g.touch.W, g.touch.H)) * (g.fov / 1.05f);
+                float tk = 3.2f / std::max(1.0f, std::min(g.touch.W, g.touch.H));
                 g.yaw += g.touch.lookDx * tk;
                 g.pitch = clampf(g.pitch - g.touch.lookDy * tk * 0.85f, -LOOK_MAX, LOOK_MAX);
             }
         }
-        g.touch.consumeStep();
         Game::State before = g.state;
+        bool wasGrounded = g.me.grounded;
         if (bench > 0) {  // circle the house and keep firing
             g.state = Game::PLAY;
             in.fire = in.l = true;
@@ -1319,6 +1315,7 @@ int main(int argc, char** argv) {
         }
         double cpu0 = ms();
         g.update(dt, in);
+        g.touch.consumeStep(dt, wasGrounded && !g.me.grounded && g.me.vel.y > 0);
         double cpu = ms() - cpu0;
         cpuSum += cpu;
         cpuWorst = std::max(cpuWorst, cpu);

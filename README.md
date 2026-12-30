@@ -52,12 +52,11 @@ Options: `--windowed`, `--size 1600x900`, `--structure mansion|lighthouse|ship|c
 | Left / Right, wheel or click a name | Choose a structure on the title screen |
 | Mouse | Aim |
 | Left click (hold to repeat) | Fire |
-| Right click | Zoom |
-| WASD, Shift | Walk, run |
+| WASD | Walk |
 | Space | Jump |
 | 1 / 2 or wheel | Iron ball / explosive shell |
 | E | Sense orbs through walls (recharges) |
-| Esc | Pause, then N new layout, C choose another structure, M mute, Esc quit |
+| Esc | Pause menu (Continue, Quit to main menu, Sound, Full screen, Quit on desktop) |
 | F11 | Full screen |
 
 Gamepads work too, including when plugged in mid-game (Xbox names; PlayStation prompts adapt):
@@ -65,23 +64,23 @@ Gamepads work too, including when plugged in mid-game (Xbox names; PlayStation p
 | Input | Action |
 |---|---|
 | D-pad left / right | Choose a structure on the title screen |
-| Left stick, press it | Walk, run |
+| Left stick | Walk |
 | Right stick | Look |
-| RT / LT | Fire / zoom |
+| RT | Fire |
 | A | Jump, confirm |
 | Y, LB or RB | Change ammo |
 | X | Sense orbs |
-| Start | Pause, then Y new layout, X choose another structure, Back quit |
+| Start | Pause menu (D-pad + A to select, X quit to main menu, Back quit on desktop) |
 
 Touch screens work too, in both landscape and portrait:
 
 | Input | Action |
 |---|---|
 | Tap a structure or swipe | Choose a structure on the title screen |
-| Drag left side (push further to run) | Walk, run |
-| Drag right side (or drag while holding Fire) | Look |
-| Fire / Zoom / Jump / Sense / Ammo buttons | Fire, toggle zoom, jump, sense orbs, switch ammo |
-| Pause button (top left) | Pause, new layout, choose another structure, mute, full screen |
+| Drag left circle | Walk |
+| Drag right circle (or drag while holding Fire) | Look |
+| Fire / Jump / Sense / Ammo buttons | Fire, jump, sense orbs, switch ammo |
+| Pause button (top left) | Pause menu (Continue, Quit to main menu, Sound, Full screen) |
 
 Iron balls are unlimited. You start with 4 shells and get one more per orb.
 Your rank depends on how many shots you needed: S up to 14, A up to 24, B up to 36.
